@@ -10,11 +10,20 @@ const nameOf=e=>cap(String(e||'').split(/[.@]/)[0]);
 
 /* ===== Data contoh (nanti diganti master Accurate & daftar SOP dari user) ===== */
 const UNITS=[['IP11','Apple','iPhone 11','hp'],['IP13','Apple','iPhone 13','hp'],['IP14','Apple','iPhone 14','hp'],['A54','Samsung','Galaxy A54','hp'],['A78','Oppo','A78','hp'],['LNV3','Lenovo','IdeaPad 3','laptop'],['AVB','ASUS','Vivobook 14','laptop'],['ACA','Acer','Aspire 5','laptop']];
-const MERK=[...new Set(UNITS.map(u=>u[1]))];
+const MERK=['Apple','Samsung','Xiaomi','Poco','Redmi','Oppo','Vivo','Realme','Infinix','Tecno','Itel','Huawei','Honor','Nokia','Sony','Motorola','OnePlus','Google','ZTE','Nubia','Meizu','LG','BlackBerry','Evercoss','Advan','Axioo','Zyrex','Asus','Lenovo','Acer','HP','Dell','MSI','Toshiba','Microsoft','Gigabyte','Canon','Epson','Brother','Fujifilm','Sharp','Panasonic'].sort((a,b)=>a.localeCompare(b)).concat(['Lainnya']);
 const U=c=>UNITS.find(u=>u[0]===c)||[];
-const unitName=c=>{const u=U(c);return u[0]?(u[1]==='Apple'?u[2]:u[1]+' '+u[2]):''};
-const jenisOf=c=>U(c)[3]||'';
-const isIphone=c=>U(c)[1]==='Apple';
+const codeName=c=>{const u=U(c);return u[0]?(u[1]==='Apple'?u[2]:u[1]+' '+u[2]):''};
+const unitName=t=>String(t||'').trim();
+const norm=s=>String(s||'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim();
+const kodeUnit=t=>{const n=norm(t);if(!n)return '';const u=UNITS.find(x=>norm(codeName(x[0]))===n||norm(x[2])===n||norm(x[1]+' '+x[2])===n);return u?u[0]:''};
+const SUF=['PRO','PLUS','MAX','ULTRA','MINI','LITE','SE','FE','5G','4G','PRIME','NEO','AIR','GT'];
+function cocokUnit(nama,tipe){ // tipe diketik admin harus tepat muncul di nama barang (iPhone 14 bukan iPhone 14 Pro / iPhone 13)
+  const n=' '+norm(nama)+' ';const cand=[norm(tipe)];const m=norm(effMerk());
+  if(m&&cand[0].startsWith(m+' '))cand.push(cand[0].slice(m.length+1));
+  for(const t of cand){if(t.length<2)continue;let from=0,i;
+    while((i=n.indexOf(' '+t+' ',from))>=0){const next=n.slice(i+t.length+2).trim().split(' ')[0];if(!SUF.includes(next))return true;from=i+1}}
+  return false;
+}
 const TEKNISI=['Andi','Bayu','Citra','Dedi'];
 const STATUS=['Belum dikerjakan','Sedang dikerjakan','Pending','Done'];
 const KATEGORI=['SERVICE HP','SERVICE LAPTOP','SERVICE CPU','SERVICE PRINTER','OTHER'];
@@ -43,12 +52,13 @@ const KR={
  'Ganti mesin':{jasa:'JS GANTI MESIN',h:500000,part:null,for:'both'},
  'Software':{jasa:'JS SOFTWARE',h:100000,part:null,for:'both'}
 };
-const jenisOK=(kr,u)=>{const k=KR[kr];return !u||k.for==='both'||k.for===jenisOf(u)};
+const jenisAktif=()=>{const k=S.f.kategori||'';return /HP/.test(k)?'hp':/LAPTOP/.test(k)?'laptop':k?'lain':''};
+const jenisOK=kr=>{const k=KR[kr],j=jenisAktif();return !j||k.for==='both'||k.for===j};
 const PARTNAME={LCD:'LCD',BAT:'BATERAI',TBL:'FLEXIBLE TOMBOL',CON:'KONEKTOR CAS',CAM:'KAMERA BELAKANG'};
 const PARTPRICE={LCD:[1350000,700000],BAT:[450000,250000],TBL:[150000,90000],CON:[200000,120000],CAM:[600000,300000]};
 const BRG={};
 for(const u of UNITS){
-  const c=u[0],n=unitName(c).toUpperCase();
+  const c=u[0],n=codeName(c).toUpperCase();
   if(u[3]==='hp'){
     for(const p in PARTNAME) BRG[`SP-${p}-${c}`]={nama:`${PARTNAME[p]} ${n}`,kat:'SPAREPART',unit:c,part:p,h:PARTPRICE[p][u[1]==='Apple'?0:1],stok:5};
     BRG[`LUNA-TG-${c}`]={nama:`TEMPERED GLASS LUNA ${n}`,kat:'AKSESORIS',h:45000,stok:8};
@@ -65,14 +75,21 @@ const GD=(k,nama,jenis,h,stok)=>{BRG[k]={nama,kat:'GADGET',jenis,h,stok}};
 GD('GDG-IP14-128','IPHONE 14 128GB (NEW)','hp',13500000,3);GD('GDG-A54-128','SAMSUNG GALAXY A54 128GB (NEW)','hp',5200000,4);
 GD('GDG-A78-128','OPPO A78 128GB (NEW)','hp',3800000,2);GD('GDG-LNV3-512','LENOVO IDEAPAD 3 512GB (SECOND)','laptop',4800000,2);
 const ALT={'LUNA-KBL-LTG':'QTM-KBL-LTG','LUNA-KBL-TC':'QTM-KBL-TC','LUNA-CC-A78':'LUNA-CC-UNIV'};
-const bundling=u=>!u?[]:jenisOf(u)==='laptop'?['LUNA-MSE-WL','LUNA-BAG-LP','LUNA-CLN-KIT']:[`LUNA-TG-${u}`,`LUNA-CC-${u}`,isIphone(u)?'LUNA-KBL-LTG':'LUNA-KBL-TC'];
+const bundling=u=>{
+  if(!u||u.trim().length<2)return [];
+  if(jenisAktif()==='laptop')return ['LUNA-MSE-WL','LUNA-BAG-LP','LUNA-CLN-KIT'];
+  const ks=Object.keys(BRG);const tg=ks.find(k=>k.startsWith('LUNA-TG-')&&cocokUnit(BRG[k].nama,u));
+  const cc=ks.find(k=>k.startsWith('LUNA-CC-')&&k!=='LUNA-CC-UNIV'&&cocokUnit(BRG[k].nama,u));
+  return [...(tg?[tg]:[]),cc||'LUNA-CC-UNIV',effMerk().toLowerCase()==='apple'?'LUNA-KBL-LTG':'LUNA-KBL-TC'];
+};
 const BATAS_BUNDLING=50000;
 const needImei=b=>b.kat==='GADGET'||!!b.seri;
 const imeiOK=(b,v)=>{v=String(v||'').trim();return b.kat==='GADGET'&&b.jenis==='hp'?/^\d{15}$/.test(v):/^[A-Za-z0-9]{6,20}$/.test(v)};
 
 /* ===== State (data dokumen & log dibaca dari server; tidak disimpan di browser) ===== */
 let S={user:null,me:null,view:'buat',mode:'ppf',wajibSL:true,f:null,j:null,scanned:[],msg:null,setuju:false,selPP:null,notaPS:null,pps:[],pj:[],queue:[],log:[],busy:false,flash:null,loginMsg:null,loginBusy:false};
-function blank(){return {nama:'',hp:'',merk:'',unit:'',kr:'',sub:'',teknisi:'',admin:S.user?nameOf(S.user):'',status:'',kategori:'',pin:'',nopin:false,dp:'',kl:[],ket:''}}
+function effMerk(){return S.f&&S.f.merk==='Lainnya'?String(S.f.merkLain||'').trim():(S.f?S.f.merk:'')}
+function blank(){return {nama:'',hp:'',merk:'',merkLain:'',unit:'',kr:'',sub:'',teknisi:'',admin:S.user?nameOf(S.user):'',status:'',kategori:'',pin:'',nopin:false,dp:'',kl:[],ket:''}}
 function blankJ(){return {nama:'',hp:'',admin:S.user?nameOf(S.user):'',kat:'',ket:'',items:[]}}
 S.f=blank();S.j=blankJ();
 const role=()=>S.me?S.me.role:'ADMIN';
@@ -138,8 +155,8 @@ function cek(forFaktur,kr){
   c.push([!!kr&&(!k.sub||!!f.sub),'5. Kerusakan utama'+(k&&k.sub?' + jenis flexible':'')]);
   c.push([!!f.status,'6. Status pengerjaan']);
   c.push([!!f.kategori,'7. Kategori service']);
-  c.push([!!f.merk,'8. Merk unit']);
-  c.push([!!f.unit,'9. Tipe unit']);
+  c.push([!!effMerk(),'8. Merk unit']);
+  c.push([f.unit.trim().length>=2,'9. Tipe unit']);
   c.push([f.nopin||f.pin.trim().length>0,'10. PIN / pola (atau centang tanpa PIN)']);
   c.push([f.dp!==''&&Number(f.dp)>=0,'11. DP (isi 0 bila tidak ada)']);
   c.push([f.kl.length>0,'12. Kelengkapan unit']);
@@ -179,7 +196,7 @@ function scan(code,sim){
     const need=KR[kr].part;
     if(!need)return bad(`Kerusakan ${kr} adalah jasa tanpa sparepart.`);
     if(b.part!==need)return bad(`${b.nama} bukan sparepart untuk kerusakan ${kr}.`);
-    if(b.unit!==u)return bad(`${b.nama} tidak cocok dengan unit ${unitName(u)}.`);
+    if(!cocokUnit(b.nama,u))return bad(`${b.nama} tidak cocok dengan unit ${unitName(u)}.`);
     if(S.scanned.some(x=>BRG[x].kat==='SPAREPART'))return bad('Sparepart untuk kerusakan ini sudah ada.');
   }else{
     const list=bundling(u);const alts=list.filter(x=>BRG[x].stok<=0).map(x=>ALT[x]).filter(Boolean);
@@ -193,7 +210,7 @@ function scan(code,sim){
 function svcPayload(){
   const f=S.f,kr=f.kr;const it=items(kr);
   const form={...f,kl:[...f.kl]};delete form.pin;
-  return {nama:f.nama.trim(),hp:f.hp.replace(/\D/g,''),admin:f.admin.trim(),merk:f.merk,unit:unitName(f.unit),
+  return {nama:f.nama.trim(),hp:f.hp.replace(/\D/g,''),admin:f.admin.trim(),merk:effMerk(),unit:unitName(f.unit),
     kerusakan:kr+(f.sub?' '+f.sub:''),teknisi:f.teknisi,status:f.status,kategori:f.kategori,
     pin:f.nopin?'':f.pin,tanpaPin:!!f.nopin,dp:Number(f.dp||0),kelengkapan:[...f.kl],ket:f.ket.trim(),form,
     items:it.map(i=>({kode:i.kode||i.nama,nama:i.nama,harga:i.h})),total:total(it)};
@@ -277,13 +294,13 @@ const L=(id,t)=>`<label class="l" for="${id}">${t} <span class="req">*</span></l
 const sel=(id,key,opts,val,ph,dis,attr='data-f')=>`<select class="i" id="${id}" ${attr}="${key}" ${dis?'disabled':''}><option value="">${ph}</option>${opts.map(o=>{const [v,t]=Array.isArray(o)?o:[o,o];return `<option value="${esc(v)}" ${val===v?'selected':''}>${esc(t)}</option>`}).join('')}</select>`;
 
 function formHTML(lock){
-  const f=S.f;const tipe=UNITS.filter(u=>u[1]===f.merk).map(u=>[u[0],u[2]]);
+  const f=S.f;const dl=UNITS.filter(u=>f.merk==='Lainnya'||u[1]===f.merk).map(u=>u[2]);
   return `<div class="grid3">
    <div>${L('fn','Nama customer')}<input class="i" id="fn" data-f="nama" value="${esc(f.nama)}" ${lock?'readonly':''}></div>
    <div>${L('fh','No. HP')}<input class="i" id="fh" data-f="hp" inputmode="tel" placeholder="08…" value="${esc(f.hp)}" ${lock?'readonly':''}></div>
    <div>${L('fa','Nama admin')}<input class="i" id="fa" data-f="admin" value="${esc(f.admin)}"></div>
-   <div>${L('fm','Merk unit')}${sel('fm','merk',MERK,f.merk,'Pilih merk…',lock)}</div>
-   <div>${L('fu','Tipe unit')}${sel('fu','unit',tipe,f.unit,f.merk?'Pilih tipe…':'Pilih merk dulu',lock||!f.merk)}</div>
+   <div>${L('fm','Merk unit')}${sel('fm','merk',MERK,f.merk,'Pilih merk…',lock)}${f.merk==='Lainnya'?`<input class="i" data-f="merkLain" aria-label="Nama merk" placeholder="Ketik nama merk" style="margin-top:8px" value="${esc(f.merkLain)}" ${lock?'readonly':''}>`:''}</div>
+   <div>${L('fu','Tipe unit')}<input class="i" id="fu" data-f="unit" list="dltipe" autocomplete="off" placeholder="Ketik tipe, mis. iPhone 14 / A54" value="${esc(f.unit)}" ${lock?'readonly':''}><datalist id="dltipe">${dl.map(x=>`<option value="${esc(x)}">`).join('')}</datalist></div>
    <div>${L('fk','Kategori service')}${sel('fk','kategori',KATEGORI,f.kategori,'Pilih…')}</div>
    <div>${L('ft','Nama teknisi')}${sel('ft','teknisi',TEKNISI,f.teknisi,'Pilih teknisi…')}</div>
    <div>${L('fs','Status pengerjaan')}${sel('fs','status',STATUS,f.status,'Pilih status…')}</div>
@@ -291,7 +308,7 @@ function formHTML(lock){
    <div style="grid-column:1/-1">${L('fp','PIN / pola kunci')}<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center"><input class="i" id="fp" data-f="pin" autocomplete="off" style="flex:1 1 220px" value="${esc(f.pin)}" ${f.nopin?'disabled':''}><label class="toggle" style="font-weight:500"><input type="checkbox" id="nopin" ${f.nopin?'checked':''}>Unit tanpa PIN / pola</label></div></div></div>`;
 }
 function krBlock(lbl){
-  const u=S.f.unit;const ks=Object.keys(KR).filter(k=>jenisOK(k,u));const k=KR[S.f.kr];
+  const ks=Object.keys(KR).filter(k=>jenisOK(k));const k=KR[S.f.kr];
   return `<div style="margin-top:14px"><div class="l">${lbl} <span class="req">*</span></div><div class="chips">${ks.map(x=>`<button class="chip ${S.f.kr===x?'on':''}" data-kr="${esc(x)}">${x}</button>`).join('')}</div>
   ${k&&k.sub?`<div class="l" style="margin-top:12px">Jenis flexible <span class="req">*</span></div><div class="chips">${k.sub.map(s=>`<button class="chip ${S.f.sub===s?'on':''}" data-sub="${esc(s)}">${s}</button>`).join('')}</div>`:''}
   <div class="small" style="margin-top:8px">${k?(k.part?'Kerusakan ini wajib sparepart (scan barcode).':'Kerusakan ini jasa tanpa sparepart wajib.')+' ':''}Service tidak perlu input IMEI.</div></div>
@@ -327,7 +344,7 @@ function paint(){
   const ff=S.view==='lanjut'||S.mode==='ppf';const kr=S.f.kr;
   const b=$('#brg');
   if(b&&ff){
-    const it=items(kr);const u=S.f.unit;const list=bundling(u);const part=(KR[kr]||{}).part;
+    const it=items(kr);const u=S.f.unit;const cu=kodeUnit(u);const list=bundling(u);const part=(KR[kr]||{}).part;
     b.innerHTML=`<section class="glass card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><h2>Barang & jasa</h2><span class="tag">Terkunci · tidak bisa diketik</span></div>
     ${scanBox()}
     <div style="overflow-x:auto;margin-top:12px"><table class="stack"><thead><tr><th style="width:44%">Barang / jasa</th><th style="width:34%">Masuk lewat</th><th class="r" style="width:22%">Subtotal</th></tr></thead><tbody>
@@ -335,7 +352,7 @@ function paint(){
     </tbody><tfoot><tr><td>Total</td><td></td><td class="r">${rp(total(it))}</td></tr></tfoot></table></div>
     ${u?`<h2 style="margin-top:16px">Saran bundling SOP · ${esc(unitName(u))}</h2><div class="bund">${list.map((c,i)=>{const x=BRG[c],got=S.scanned.includes(c),out=x.stok<=0,a=ALT[c],ag=a&&S.scanned.includes(a);
       return `<div class="bc ${got||ag?'got':''} ${out?'out':''}"><span class="small">Bundling ${'ABC'[i]}${got||ag?' · sudah di-scan ✓':out?' · stok habis':''}</span><b style="${out?'text-decoration:line-through;color:var(--sub)':''}">${esc(x.nama)}</b><span class="small">${esc(c)} · ${rp(x.h)}</span>${out&&a?`<div style="margin-top:4px">Alternatif: <b style="display:inline">${esc(BRG[a].nama)}</b> <span class="small">${esc(a)}</span></div>`:''}</div>`}).join('')}</div>`:''}
-    ${simBtns(u?[part&&jenisOf(u)==='hp'?`SP-${part}-${u}`:'SP-LCD-IP14','SP-LCD-IP13',...list,...list.map(x=>ALT[x]).filter(Boolean),'LUNA-TG-IP13','XX-123']:['SP-LCD-IP14','LUNA-TG-IP14'])}</section>`;
+    ${simBtns(u?[part&&cu?`SP-${part}-${cu}`:'SP-LCD-IP14','SP-LCD-IP13',...list,...list.map(x=>ALT[x]).filter(Boolean),'LUNA-TG-IP13','XX-123']:['SP-LCD-IP14','LUNA-TG-IP14'])}</section>`;
   }
   const s=$('#side');if(!s)return;
   const c=cek(ff,kr);const ok=c.every(x=>x[0]);
@@ -420,7 +437,7 @@ document.addEventListener('click',async e=>{
   if(d.jdel){S.j.items=S.j.items.filter(x=>x.id!==d.jdel);S.msg=null;paintJ();return}
   if(d.psf){ajukanJ(d.psf);return}
   if(d.nota){S.notaPS=d.nota;vJual();return}
-  if(d.pp){const p=ppById(d.pp);if(!p)return;S.selPP=p.id;const f=Object.assign(blank(),p.f||{nama:p.nama,hp:p.hp,unit:p.unit,kr:p.kr});f.pin='';f.kl=Array.isArray(f.kl)?[...f.kl]:[];if(!f.merk)f.merk=U(f.unit)[1]||'';if(!f.admin)f.admin=nameOf(S.user);S.f=f;S.scanned=[];S.msg=null;S.setuju=false;vLanjut();return}
+  if(d.pp){const p=ppById(d.pp);if(!p)return;S.selPP=p.id;const f=Object.assign(blank(),p.f||{nama:p.nama,hp:p.hp,unit:p.unit,kr:p.kr});f.pin='';f.kl=Array.isArray(f.kl)?[...f.kl]:[];if(!f.admin)f.admin=nameOf(S.user);S.f=f;S.scanned=[];S.msg=null;S.setuju=false;vLanjut();return}
   if(t.id==='go'){S.view==='jual'?kirimJ():kirim();return}
   if(d.ok||d.rej){
     const id=d.ok||d.rej;
@@ -437,8 +454,9 @@ document.addEventListener('input',e=>{
   const f=d.f;if(!f)return;
   let v=t.value;if(f==='dp'){v=v.replace(/\D/g,'');t.value=v}
   S.f[f]=v;
-  if(f==='merk'){S.f.unit='';S.f.kr='';S.f.sub='';S.scanned=[];S.msg=null;rerender();return}
-  if(f==='unit'){S.scanned=[];S.msg=null;if(S.f.kr&&!jenisOK(S.f.kr,v)){S.f.kr='';S.f.sub=''}rerender();return}
+  if(f==='merk'){rerender();return}
+  if(f==='kategori'){S.scanned=[];S.msg=null;if(S.f.kr&&!jenisOK(S.f.kr)){S.f.kr='';S.f.sub=''}rerender();return}
+  if(f==='unit'){S.scanned=[];S.msg=null;paint();return}
   paint();
 });
 document.addEventListener('change',e=>{
