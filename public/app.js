@@ -94,8 +94,8 @@ const imeiOK=(b,v)=>{v=String(v||'').trim();return b.kat==='GADGET'&&b.jenis==='
 /* ===== State (data dokumen & log dibaca dari server; tidak disimpan di browser) ===== */
 let S={user:null,me:null,view:'buat',mode:'ppf',wajibSL:true,f:null,j:null,scanned:[],msg:null,setuju:false,selPP:null,notaPS:null,pps:[],pj:[],queue:[],log:[],busy:false,flash:null,loginMsg:null,loginBusy:false};
 function effMerk(){return S.f&&S.f.merk==='Lainnya'?String(S.f.merkLain||'').trim():(S.f?S.f.merk:'')}
-function blank(){return {nama:'',hp:'',merk:'',merkLain:'',unit:'',kr:'',sub:'',teknisi:'',admin:S.user?nameOf(S.user):'',status:'',kategori:'',pin:'',nopin:false,dp:'',kl:[],ket:''}}
-function blankJ(){return {nama:'',hp:'',admin:S.user?nameOf(S.user):'',kat:'',ket:'',items:[]}}
+function blank(){return {pel:null,nama:'',hp:'',merk:'',merkLain:'',unit:'',kr:'',sub:'',teknisi:'',admin:S.user?nameOf(S.user):'',status:'',kategori:'',pin:'',nopin:false,dp:'',kl:[],ket:''}}
+function blankJ(){return {pel:null,nama:'',hp:'',admin:S.user?nameOf(S.user):'',kat:'',ket:'',items:[]}}
 S.f=blank();S.j=blankJ();
 const role=()=>S.me?S.me.role:'ADMIN';
 const cabang=()=>S.me?S.me.cabang:'';
@@ -154,7 +154,7 @@ function items(kr){
 const total=it=>it.reduce((a,b)=>a+b.h,0);
 function cek(forFaktur,kr){
   const f=S.f,c=[];const hp=f.hp.replace(/\D/g,'');const k=KR[kr];
-  c.push([!!f.nama.trim(),'1. Nama customer']);
+  c.push([!!f.pel,'1. Customer dipilih dari daftar pelanggan Accurate']);
   c.push([/^08\d{8,11}$/.test(hp),'2. No. HP valid (08…, 10–13 digit)']);
   c.push([!!f.teknisi,'3. Nama teknisi']);
   c.push([!!f.admin.trim(),'4. Nama admin']);
@@ -223,7 +223,7 @@ function scan(code,sim){
 function svcPayload(){
   const f=S.f,kr=f.kr;const it=items(kr);
   const form={...f,kl:[...f.kl]};delete form.pin;
-  return {nama:f.nama.trim(),hp:f.hp.replace(/\D/g,''),admin:f.admin.trim(),merk:effMerk(),unit:unitName(f.unit),
+  return {pelanggan:f.pel,nama:f.nama.trim(),hp:f.hp.replace(/\D/g,''),admin:f.admin.trim(),merk:effMerk(),unit:unitName(f.unit),
     kerusakan:kr+(f.sub?' '+f.sub:''),teknisi:f.teknisi,status:f.status,kategori:f.kategori,
     pin:f.nopin?'':f.pin,tanpaPin:!!f.nopin,dp:Number(f.dp||0),kelengkapan:[...f.kl],ket:f.ket.trim(),form,
     items:it.map(i=>({kode:i.kode||i.nama,nama:i.nama,harga:i.h})),total:total(it)};
@@ -256,7 +256,7 @@ const jTotal=()=>S.j.items.reduce((a,x)=>a+BRG[x.code].h,0);
 function otherImei(){const s=new Set();for(const p of S.pj)for(const x of p.items)if(x.imei)s.add(x.imei.toUpperCase());return s}
 function cekJ(){
   const j=S.j,c=[];const hp=j.hp.replace(/\D/g,'');
-  c.push([!!j.nama.trim(),'Nama customer']);
+  c.push([!!j.pel,'Customer dipilih dari daftar pelanggan Accurate']);
   c.push([/^08\d{8,11}$/.test(hp),'No. HP valid (08…, 10–13 digit)']);
   c.push([!!j.admin.trim(),'Nama admin']);
   c.push([!!j.kat,'Kategori penjualan']);
@@ -271,7 +271,7 @@ function kirimJ(){
   if(cekJ().some(x=>!x[0]))return;
   jalankan(async()=>{
     const j=S.j;
-    const r=await api('buat_ps',{nama:j.nama.trim(),hp:j.hp.replace(/\D/g,''),admin:j.admin.trim(),kategori:j.kat,ket:j.ket.trim(),total:jTotal(),
+    const r=await api('buat_ps',{pelanggan:j.pel,nama:j.nama.trim(),hp:j.hp.replace(/\D/g,''),admin:j.admin.trim(),kategori:j.kat,ket:j.ket.trim(),total:jTotal(),
       items:j.items.map(x=>{const g=BRG[x.code];return {kode:x.code,nama:g.nama,harga:g.h,imei:x.imei.trim().toUpperCase(),perluImei:needImei(g),gadget:g.kat==='GADGET',jenis:g.jenis||''}})});
     S.notaPS=r.no;S.j=blankJ();flash(`${r.no} dibuat di Accurate. Ajukan faktur dari daftar di bawah.`);
   });
@@ -306,10 +306,26 @@ ${fl?`<div class="msg ${fl.bad?'bad':'ok'}" role="status" style="margin:0">${esc
 const L=(id,t)=>`<label class="l" for="${id}">${t} <span class="req">*</span></label>`;
 const sel=(id,key,opts,val,ph,dis,attr='data-f')=>`<select class="i" id="${id}" ${attr}="${key}" ${dis?'disabled':''}><option value="">${ph}</option>${opts.map(o=>{const [v,t]=Array.isArray(o)?o:[o,o];return `<option value="${esc(v)}" ${val===v?'selected':''}>${esc(t)}</option>`}).join('')}</select>`;
 
+/* Pilih customer dari daftar Pelanggan Accurate (hanya baca, tidak membuat pelanggan) */
+const pelField=(id,kind,o,lock)=>o.pel
+  ?`<div style="display:flex;gap:6px"><input class="i" id="${id}" value="${esc(o.pel.nama)} · ${esc(o.pel.no)}" readonly>${lock?'':`<button type="button" class="btn sm ghost" data-pelclear="${kind}">Ganti</button>`}</div>`
+  :`<input class="i" id="${id}" data-pelq="${kind}" placeholder="Ketik nama / no. HP, lalu pilih" autocomplete="off" value="${esc(o.nama)}"><div class="pelres" id="pr_${kind}"></div>`;
+let PT=null,PSEQ=0,PRES=[];
+async function cariPel(kind,q){
+  const box=document.getElementById('pr_'+kind);if(!box)return;
+  if(q.length<2){box.innerHTML='';PRES=[];return}
+  const my=++PSEQ;box.innerHTML='<div class="small">Mencari di Accurate…</div>';
+  try{
+    const r=await api('cari_pelanggan',{q});if(my!==PSEQ)return;
+    PRES=r.hasil||[];
+    box.innerHTML=PRES.length?PRES.map((p,i)=>`<button type="button" class="simbtn" style="display:block;width:100%;text-align:left;margin-top:4px" data-pelpick="${kind}|${i}">${esc(p.nama)} · ${esc(p.no)}${p.hp?' · '+esc(p.hp):''}</button>`).join('')
+      :'<div class="small">Tidak ada di daftar pelanggan Accurate. Buat pelanggannya di Accurate dulu, lalu cari lagi.</div>';
+  }catch(er){if(my===PSEQ)box.innerHTML=`<div class="msg bad" style="margin:4px 0 0">${esc(er.message)}</div>`}
+}
 function formHTML(lock){
   const f=S.f;const dl=UNITS.filter(u=>f.merk==='Lainnya'||u[1]===f.merk).map(u=>u[2]);
   return `<div class="grid3">
-   <div>${L('fn','Nama customer')}<input class="i" id="fn" data-f="nama" value="${esc(f.nama)}" ${lock?'readonly':''}></div>
+   <div>${L('fn','Customer (dari Accurate)')}${pelField('fn','f',f,lock)}</div>
    <div>${L('fh','No. HP')}<input class="i" id="fh" data-f="hp" inputmode="tel" placeholder="08…" value="${esc(f.hp)}" ${lock?'readonly':''}></div>
    <div>${L('fa','Nama admin')}<input class="i" id="fa" data-f="admin" value="${esc(f.admin)}"></div>
    <div>${L('fm','Merk unit')}${sel('fm','merk',MERK,f.merk,'Pilih merk…',lock)}${f.merk==='Lainnya'?`<input class="i" data-f="merkLain" aria-label="Nama merk" placeholder="Ketik nama merk" style="margin-top:8px" value="${esc(f.merkLain)}" ${lock?'readonly':''}>`:''}</div>
@@ -381,7 +397,7 @@ function vJual(){
   const open=S.pj.filter(p=>p.status==='open');const j=S.j;
   $('#m').innerHTML=head('Nota Penjualan · gadget / aksesoris','Pesanan Penjualan → Faktur',`<span class="tag dark">IMEI wajib</span>`)+
   `<div class="row"><div class="grow"><section class="glass card"><h2>Data pesanan</h2><div class="grid3">
-   <div>${L('jn','Nama customer')}<input class="i" id="jn" data-j="nama" value="${esc(j.nama)}"></div>
+   <div>${L('jn','Customer (dari Accurate)')}${pelField('jn','j',j,false)}</div>
    <div>${L('jh','No. HP')}<input class="i" id="jh" data-j="hp" inputmode="tel" placeholder="08…" value="${esc(j.hp)}"></div>
    <div>${L('ja','Nama admin')}<input class="i" id="ja" data-j="admin" value="${esc(j.admin)}"></div>
    <div>${L('jk','Kategori penjualan')}${sel('jk','kat',KATJUAL,j.kat,'Pilih…',false,'data-j')}</div></div>
@@ -430,7 +446,7 @@ function vAcc(){
    <div class="small">${i.d} — <b>${rp(q.total)}</b></div>${i.x?`<div class="small">${i.x}</div>`:''}<div class="small">${esc(q.ppNo)} · diajukan ${esc(q.by)} · ${esc(q.t)}</div></div>
    <div style="display:flex;gap:8px"><button class="btn sm ghost" data-rej="${esc(q.id)}" ${S.busy?'disabled':''}>Tolak</button><button class="btn sm" data-ok="${esc(q.id)}" ${S.busy?'disabled':''}>Setujui & kirim</button></div></div>`}).join('')}</div>`:'<div class="empty">Tidak ada faktur yang menunggu.</div>'}</section>`;
 }
-const KRED_INFO=[['ACCURATE_HOST','Alamat database Accurate','https://xxxx.accurate.id','text'],['ACCURATE_TOKEN','Token API','Tempel token API','password'],['ACCURATE_SIGNATURE_SECRET','Signature secret','Tempel signature secret','password'],['ACCURATE_CUSTOMER_NO','Nomor customer umum di Accurate','mis. C.00001','text']];
+const KRED_INFO=[['ACCURATE_HOST','Alamat database Accurate','https://xxxx.accurate.id','text'],['ACCURATE_TOKEN','Token API','Tempel token API','password'],['ACCURATE_SIGNATURE_SECRET','Signature secret','Tempel signature secret','password'],['ACCURATE_CUSTOMER_NO','Nomor customer cadangan (opsional)','kosongkan bila tidak perlu','text']];
 function vSet(){
   const st=S.kred;
   const baris=k=>{const d=st&&st.kunci.find(x=>x.kunci===k);return d&&d.terisi?`<span class="tag">Terisi${d.dari==='secret server'?' (secret server)':''}</span>${d.diubah_oleh?` <span class="small">diubah ${esc(d.diubah_oleh)} · ${esc(new Date(d.diubah).toLocaleString('id-ID',{timeZone:'Asia/Jakarta'}))}</span>`:''}`:'<span class="tag bad">Belum diisi</span>'};
@@ -451,6 +467,9 @@ function reset(){S.notaPS=null;S.f=blank();S.j=blankJ();S.scanned=[];S.msg=null;
 document.addEventListener('click',async e=>{
   const t=e.target.closest('button');if(!t)return;const d=t.dataset;
   if('out' in d){await sb.auth.signOut();S.user=null;S.me=null;S.kelola=false;S.kred=null;S.loginMsg=null;sessionStorage.removeItem('inacc-login');render();return}
+  if(d.pelpick){const [k,i]=d.pelpick.split('|');const p=PRES[+i];if(!p)return;const o=k==='j'?S.j:S.f;
+    o.pel={no:p.no,nama:p.nama};o.nama=p.nama;if(!o.hp&&p.hp)o.hp=p.hp;PRES=[];k==='j'?vJual():rerender();return}
+  if(d.pelclear){const o=d.pelclear==='j'?S.j:S.f;o.pel=null;o.nama='';d.pelclear==='j'?vJual():rerender();return}
   if(d.nav){S.view=d.nav;reset();if(['acc','log','lanjut','jual'].includes(d.nav)){try{await loadData()}catch(er){flash(er.message,1)}}if(d.nav==='set'){try{S.kred=await api('kred_status',{})}catch(er){flash(er.message,1)}}render();return}
   if(d.mode){S.mode=d.mode;S.msg=null;S.scanned=[];render();return}
   if(d.kr){S.f.kr=d.kr;S.f.sub='';S.scanned=S.scanned.filter(c=>BRG[c].kat!=='SPAREPART');S.msg=null;S.setuju=false;rerender();return}
@@ -473,6 +492,7 @@ document.addEventListener('click',async e=>{
 });
 document.addEventListener('input',e=>{
   const t=e.target,d=t.dataset;
+  if(d.pelq){clearTimeout(PT);const q=t.value.trim(),k=d.pelq;PT=setTimeout(()=>cariPel(k,q),350);return}
   if(d.imei){const it=S.j.items.find(x=>x.id===d.imei);if(it){it.imei=t.value.trim();jSide()}return}
   if(d.j){S.j[d.j]=t.value;jSide();return}
   const f=d.f;if(!f)return;
