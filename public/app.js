@@ -70,6 +70,7 @@ AK('LUNA-KBL-LTG','KABEL LIGHTNING LUNA 1M',50000,0);AK('QTM-KBL-LTG','KABEL LIG
 AK('LUNA-KBL-TC','KABEL TYPE-C LUNA 1M',45000,7);AK('QTM-KBL-TC','KABEL TYPE-C QUANTUM 1M',45000,9);
 AK('LUNA-CC-UNIV','POUCH LUNA UNIVERSAL',55000,5);
 AK('LUNA-MSE-WL','MOUSE WIRELESS LUNA',65000,6);AK('LUNA-BAG-LP','TAS LAPTOP LUNA 14"',85000,4);AK('LUNA-CLN-KIT','CLEANING KIT LUNA',35000,9);
+AK('BEN-STK-01','STICKER ANTI GORES LUNA',3000,20);AK('BEN-MP-01','MOUSEPAD LUNA',8000,10);
 AK('AKS-TWS-01','EARBUDS TWS LUNA T1',150000,6,1);AK('AKS-PB-10K','POWERBANK LUNA 10000MAH',180000,5,1);
 const GD=(k,nama,jenis,h,stok)=>{BRG[k]={nama,kat:'GADGET',jenis,h,stok}};
 GD('GDG-IP14-128','IPHONE 14 128GB (NEW)','hp',13500000,3);GD('GDG-A54-128','SAMSUNG GALAXY A54 128GB (NEW)','hp',5200000,4);
@@ -83,6 +84,10 @@ const bundling=u=>{
   return [...(tg?[tg]:[]),cc||'LUNA-CC-UNIV',effMerk().toLowerCase()==='apple'?'LUNA-KBL-LTG':'LUNA-KBL-TC'];
 };
 const BATAS_BUNDLING=50000;
+/* Benefit MFlash Care: barang murah per kategori service. Harganya mengurangi Jasa QC (total nota tetap). */
+const benefitRule=()=>{const k=S.f.kategori||'';return k==='SERVICE HP'?{max:5000,ket:'barang di bawah Rp 5.000'}:k==='SERVICE LAPTOP'?{max:10000,re:/MOUSEPAD/,ket:'mousepad di bawah Rp 10.000'}:null};
+const isBenefit=b=>{const r=benefitRule();return !!r&&b.kat==='AKSESORIS'&&b.h<r.max&&(!r.re||r.re.test(b.nama))};
+const benefitSum=(extra)=>S.scanned.concat(extra?[extra]:[]).filter(c=>isBenefit(BRG[c])).reduce((a,c)=>a+BRG[c].h,0);
 const needImei=b=>b.kat==='GADGET'||!!b.seri;
 const imeiOK=(b,v)=>{v=String(v||'').trim();return b.kat==='GADGET'&&b.jenis==='hp'?/^\d{15}$/.test(v):/^[A-Za-z0-9]{6,20}$/.test(v)};
 
@@ -141,8 +146,9 @@ const qcOf=k=>k.h<=0?0:(k.z?Math.round(k.h*3/7):Math.max(10000,Math.round(k.h*0.
 function items(kr){
   const k=KR[kr];const out=[];if(!k)return out;
   out.push({nama:jasaName(kr),src:'Kalkulator MFlash · terkunci',h:k.h,auto:1});
-  const qc=qcOf(k);if(qc>0)out.push({nama:'JASA QC MFLASH CARE',src:k.z?'Otomatis 30% (Z series)':'Otomatis 10% jasa',h:qc,auto:1});
-  for(const c of S.scanned){const b=BRG[c];out.push({nama:b.nama,src:(b.kat==='SPAREPART'?'Sparepart wajib':'Bundling')+' · scan '+c,h:b.h,kode:c})}
+  const qc=qcOf(k);const ben=benefitSum();
+  if(qc>0)out.push({nama:'JASA QC MFLASH CARE',src:(k.z?'Otomatis 30% (Z series)':'Otomatis 10% jasa')+(ben?` − benefit ${rp(ben)}`:''),h:Math.max(0,qc-ben),auto:1});
+  for(const c of S.scanned){const b=BRG[c];out.push({nama:b.nama,src:(b.kat==='SPAREPART'?'Sparepart wajib':isBenefit(b)?'Benefit MFlash Care':'Bundling')+' · scan '+c,h:b.h,kode:c,ben:isBenefit(b)})}
   return out;
 }
 const total=it=>it.reduce((a,b)=>a+b.h,0);
@@ -165,7 +171,8 @@ function cek(forFaktur,kr){
   const part=k&&k.part;
   if(part)c.push([S.scanned.some(x=>BRG[x].kat==='SPAREPART'),`Sparepart ${PARTNAME[part]} ${unitName(f.unit)} sudah di-scan`]);
   const it=items(kr);const tot=total(it);
-  if(tot>BATAS_BUNDLING)c.push([S.scanned.some(x=>BRG[x].kat==='AKSESORIS'),'Bundling aksesoris sudah di-scan (nota di atas Rp 50.000)']);
+  if(tot>BATAS_BUNDLING)c.push([S.scanned.some(x=>BRG[x].kat==='AKSESORIS'&&!isBenefit(BRG[x])),'Bundling aksesoris sudah di-scan (nota di atas Rp 50.000)']);
+  if(k&&benefitSum()>0)c.push([benefitSum()<=qcOf(k),`Benefit MFlash Care ${rp(benefitSum())} tidak melebihi Jasa QC ${rp(qcOf(k))}`]);
   if(f.dp!==''&&Number(f.dp)>0)c.push([Number(f.dp)<=tot,`DP ${rp(f.dp)} tidak melebihi total ${rp(tot)}`]);
   if(S.view==='lanjut'){const pp=ppById(S.selPP);if(pp&&pp.kr!==kr)c.push([S.setuju,'Customer setuju perubahan kerusakan'])}
   return c;
@@ -199,11 +206,17 @@ function scan(code,sim){
     if(!cocokUnit(b.nama,u))return bad(`${b.nama} tidak cocok dengan unit ${unitName(u)}.`);
     if(S.scanned.some(x=>BRG[x].kat==='SPAREPART'))return bad('Sparepart untuk kerusakan ini sudah ada.');
   }else{
-    const list=bundling(u);const alts=list.filter(x=>BRG[x].stok<=0).map(x=>ALT[x]).filter(Boolean);
-    if(list.includes(code)&&b.stok<=0)return bad(`${b.nama} stok habis.${ALT[code]?` Scan alternatif: ${ALT[code]} (${BRG[ALT[code]].nama}).`:''}`);
-    if(!list.includes(code)&&!alts.includes(code))return bad(`${b.nama} tidak ada di saran bundling untuk ${unitName(u)}.`);
+    if(isBenefit(b)){
+      if(b.stok<=0)return bad(`${b.nama} stok habis.`);
+      const qc=qcOf(KR[kr]),nb=benefitSum()+b.h;
+      if(nb>qc)return bad(`Benefit MFlash Care ${rp(nb)} melebihi Jasa QC ${rp(qc)}. Benefit mengurangi Jasa QC, jadi tidak boleh lebih besar darinya.`);
+    }else{
+      const list=bundling(u);const alts=list.filter(x=>BRG[x].stok<=0).map(x=>ALT[x]).filter(Boolean);
+      if(list.includes(code)&&b.stok<=0)return bad(`${b.nama} stok habis.${ALT[code]?` Scan alternatif: ${ALT[code]} (${BRG[ALT[code]].nama}).`:''}`);
+      if(!list.includes(code)&&!alts.includes(code))return bad(`${b.nama} tidak ada di saran bundling untuk ${unitName(u)}.`);
+    }
   }
-  S.scanned.push(code);S.msg={t:`✓ ${b.nama} masuk (${rp(b.h)}).`};log('Scan diterima',code,'OK');paint();
+  S.scanned.push(code);S.msg={t:`✓ ${b.nama} masuk${isBenefit(b)?' sebagai Benefit MFlash Care, Jasa QC berkurang '+rp(b.h):''} (${rp(b.h)}).`};log('Scan diterima',code,'OK');paint();
 }
 
 /* ===== Aksi service (semua lewat server) ===== */
@@ -350,9 +363,10 @@ function paint(){
     <div style="overflow-x:auto;margin-top:12px"><table class="stack"><thead><tr><th style="width:44%">Barang / jasa</th><th style="width:34%">Masuk lewat</th><th class="r" style="width:22%">Subtotal</th></tr></thead><tbody>
     ${it.length?it.map(x=>`<tr><td><b>${esc(x.nama)}</b></td><td><span class="tag ${x.auto?'':'dark'}">${esc(x.src)}</span>${x.kode?` <button class="simbtn" data-del="${esc(x.kode)}" aria-label="Hapus ${esc(x.nama)}">Hapus</button>`:''}</td><td class="r">${rp(x.h)}</td></tr>`).join(''):`<tr><td colspan="3" class="small">Pilih kerusakan untuk memunculkan jasa otomatis.</td></tr>`}
     </tbody><tfoot><tr><td>Total</td><td></td><td class="r">${rp(total(it))}</td></tr></tfoot></table></div>
+    ${benefitRule()?`<div class="small" style="margin-top:12px">Benefit MFlash Care (${esc(S.f.kategori)}): ${benefitRule().ket}. Harganya mengurangi Jasa QC, total nota tetap sama.</div>`:''}
     ${u?`<h2 style="margin-top:16px">Saran bundling SOP · ${esc(unitName(u))}</h2><div class="bund">${list.map((c,i)=>{const x=BRG[c],got=S.scanned.includes(c),out=x.stok<=0,a=ALT[c],ag=a&&S.scanned.includes(a);
       return `<div class="bc ${got||ag?'got':''} ${out?'out':''}"><span class="small">Bundling ${'ABC'[i]}${got||ag?' · sudah di-scan ✓':out?' · stok habis':''}</span><b style="${out?'text-decoration:line-through;color:var(--sub)':''}">${esc(x.nama)}</b><span class="small">${esc(c)} · ${rp(x.h)}</span>${out&&a?`<div style="margin-top:4px">Alternatif: <b style="display:inline">${esc(BRG[a].nama)}</b> <span class="small">${esc(a)}</span></div>`:''}</div>`}).join('')}</div>`:''}
-    ${simBtns(u?[part&&cu?`SP-${part}-${cu}`:'SP-LCD-IP14','SP-LCD-IP13',...list,...list.map(x=>ALT[x]).filter(Boolean),'LUNA-TG-IP13','XX-123']:['SP-LCD-IP14','LUNA-TG-IP14'])}</section>`;
+    ${simBtns(u?[part&&cu?`SP-${part}-${cu}`:'SP-LCD-IP14','SP-LCD-IP13',...list,...list.map(x=>ALT[x]).filter(Boolean),'LUNA-TG-IP13','BEN-STK-01','BEN-MP-01','XX-123']:['SP-LCD-IP14','LUNA-TG-IP14'])}</section>`;
   }
   const s=$('#side');if(!s)return;
   const c=cek(ff,kr);const ok=c.every(x=>x[0]);
