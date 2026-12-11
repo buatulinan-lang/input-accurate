@@ -40,6 +40,7 @@ const KR={
  'Speaker':{jasa:'JS SPEAKER',h:100000,part:null,for:'both'},
  'Jasa non sparepart':{jasa:'JS NON SPAREPART',h:100000,part:null,for:'both'},
  'Mati total':{jasa:'JASA CEK MATI TOTAL',h:0,part:null,for:'both'},
+ 'Ganti mesin':{jasa:'JS GANTI MESIN',h:500000,part:null,for:'both'},
  'Software':{jasa:'JS SOFTWARE',h:100000,part:null,for:'both'}
 };
 const jenisOK=(kr,u)=>{const k=KR[kr];return !u||k.for==='both'||k.for===jenisOf(u)};
@@ -257,9 +258,10 @@ function ajukanJ(id){
 function render(){
   const r=$('#root');
   if(!S.user){r.innerHTML=`<div class="glass login"><div class="logo"><b>M</b><span style="font-weight:800">Input Accurate MFlash</span></div>
-  <h1 style="font-size:24px">Masuk dengan email</h1><p class="kick">Tautan masuk dikirim ke email Bapak/Ibu. Email dipakai sebagai tanda tangan di log aktivitas.</p>
-  <form id="lf"><label class="l" for="em">Email</label><input class="i" id="em" type="email" autocomplete="email" placeholder="nama@email.com" required>
-  <button class="btn" style="width:100%;margin-top:14px" ${S.loginBusy?'disabled':''}>${S.loginBusy?'Mengirim…':'Kirim tautan masuk'}</button></form>
+  <h1 style="font-size:24px">Masuk</h1><p class="kick">Email dipakai sebagai tanda tangan di log aktivitas.</p>
+  <form id="lf"><label class="l" for="em">Email</label><input class="i" id="em" type="email" autocomplete="username" placeholder="nama@email.com" required value="${esc(S.loginEmail||'')}">
+  <label class="l" for="pw" style="margin-top:12px">Kata sandi</label><input class="i" id="pw" type="password" autocomplete="current-password" required>
+  <button class="btn" style="width:100%;margin-top:14px" ${S.loginBusy?'disabled':''}>${S.loginBusy?'Memeriksa…':'Masuk'}</button></form>
   ${S.loginMsg?`<div class="msg ${S.loginMsg.bad?'bad':'ok'}" role="status">${esc(S.loginMsg.t)}</div>`:''}</div>`;return}
   const q=S.queue.length,open=S.pps.filter(p=>p.status==='open').length,oj=S.pj.filter(p=>p.status==='open').length;
   const nav=[['buat','Nota Service'],['lanjut','Lanjutkan PP',open],['jual','Nota Penjualan',oj],...(role()==='SL'?[['acc','Persetujuan SL',q]]:[]),['log','Log Aktivitas']];
@@ -448,15 +450,16 @@ document.addEventListener('change',e=>{
 document.addEventListener('keydown',e=>{if(e.target.id!=='sc')return;if(e.key==='Enter'){e.preventDefault();const v=e.target.value;scan(v,false);keyT=[];const n=$('#sc');if(n){n.value='';n.focus()}return}if(e.key.length===1)keyT.push(performance.now())});
 document.addEventListener('paste',e=>{if(e.target.id==='sc'){e.preventDefault();S.msg={bad:1,t:'Tempel teks tidak diizinkan. Gunakan scanner barcode.'};paintAny()}});
 
-/* ===== Login: tautan masuk lewat email ===== */
+/* ===== Login: email + kata sandi (akun dibuat admin sistem di Supabase) ===== */
 document.addEventListener('submit',async e=>{
   if(e.target.id!=='lf')return;e.preventDefault();
-  const v=$('#em').value.trim().toLowerCase();if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v))return;
-  S.loginBusy=true;S.loginMsg=null;render();
-  const {error}=await sb.auth.signInWithOtp({email:v,options:{emailRedirectTo:location.origin+location.pathname}});
+  const v=$('#em').value.trim().toLowerCase(),pw=$('#pw').value;
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)||!pw)return;
+  S.loginBusy=true;S.loginMsg=null;S.loginEmail=v;render();
+  const {error}=await sb.auth.signInWithPassword({email:v,password:pw});
   S.loginBusy=false;
-  S.loginMsg=error?{bad:1,t:'Gagal mengirim tautan: '+error.message}:{t:'Tautan masuk sudah dikirim ke '+v+'. Buka email, lalu klik tautannya di perangkat ini.'};
-  render();
+  if(error){S.loginMsg={bad:1,t:/invalid login/i.test(error.message)?'Email atau kata sandi salah.':'Gagal masuk: '+error.message};render()}
+  // bila berhasil, onAuthStateChange memuat sesi
 });
 async function onSession(ses){
   if(!ses){S.user=null;S.me=null;render();return}
