@@ -258,7 +258,7 @@ export function App() {
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'staffProfiles'), limit(100)),
+        query(collection(db, 'staffProfiles'), limit(500)),
         (snap) => {
           setStaffProfiles(
             snap.docs.map((d) => ({

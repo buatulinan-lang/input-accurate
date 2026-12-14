@@ -75,7 +75,24 @@ export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets }) =
   }
 
   async function sealOnServer(entries: Array<{ slotId: string; secretValue: string }>) {
-    // disimpan di brankas server (Supabase, hanya terbaca server); nilai asli tidak pernah dikirim balik
+    // 1. Daftarkan juga ke brankas server lokal (untuk sinkronisasi Accurate langsung saat inacc-api belum punya vault_sync)
+    try {
+      const token = (await auth.currentUser?.getIdToken()) ?? '';
+      if (token) {
+        await fetch('/api/accurate-config/vault-register', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ entries }),
+        });
+      }
+    } catch {
+      // Diabaikan jika berjalan di hosting statis tanpa server Express lokal
+    }
+
+    // 2. Simpan di brankas server Supabase (inacc-api); nilai asli tidak pernah dikirim balik
     return (await panggilServer('vault_seal', { entries })) as {
       sealed: Array<{ slotId: string; sealedValue: string; maskedHint: string; fingerprint: string }>;
       vaultKeyConfigured: boolean;
@@ -237,25 +254,27 @@ export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets }) =
         serverErr = err instanceof Error ? err : new Error('Gagal memanggil sinkronisasi server.');
       }
 
-      // 2. Cadangan: jika server lokal /api/accurate-config/sync-data tersedia dan nilai terenkripsi lokal (v1.)
-      if (!res && generalRecord.sealedValue?.startsWith('v1.') && saved.sealedValue?.startsWith('v1.')) {
+      // 2. Cadangan otomatis: gunakan endpoint server lokal /api/accurate-config/sync-slot
+      if (!res) {
         const token = (await auth.currentUser?.getIdToken()) ?? '';
-        const localResp = await fetch('/api/accurate-config/sync-data', {
+        const localResp = await fetch('/api/accurate-config/sync-slot', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify({
-            generalSealedValue: generalRecord.sealedValue,
             slotId,
-            branchSealedValue: saved.sealedValue,
+            freshGeneralSecret: generalSecretInput.trim() || undefined,
+            freshBranchToken: draft.tokenInput.trim() || undefined,
           }),
         });
         const localJson = (await localResp.json().catch(() => ({}))) as Record<string, unknown>;
         if (!localResp.ok) {
           throw new Error(
-            typeof localJson.error === 'string' ? localJson.error : 'Gagal menyinkronkan data cabang.'
+            typeof localJson.error === 'string'
+              ? localJson.error
+              : serverErr?.message || 'Gagal menyinkronkan data cabang.'
           );
         }
         res = localJson;

@@ -255,6 +255,8 @@ app.post('/api/ai/duplicate-check', async (req, res) => {
 });
 
 const EPHEMERAL_VAULT_KEY = crypto.randomBytes(32);
+// Server-side memory vault storing AES-256-GCM sealed values keyed by slotId (never returned to browser)
+const serverSealedVault = new Map<string, string>();
 
 function getVaultKey(): Buffer {
   const envKey = process.env.ACCURATE_VAULT_KEY;
@@ -331,6 +333,49 @@ app.post('/api/accurate-config/seal', async (req, res) => {
   res.json({
     sealed,
     vaultKeyConfigured: Boolean(process.env.ACCURATE_VAULT_KEY?.trim()),
+  });
+});
+
+app.post('/api/accurate-config/vault-register', async (req, res) => {
+  if (!(await verifyBearerSession(req.headers.authorization))) {
+    res.status(401).json({ error: 'Autentikasi diperlukan untuk mendaftarkan kredensial ke server.' });
+    return;
+  }
+
+  const { entries } = req.body as {
+    entries?: Array<{ slotId?: unknown; secretValue?: unknown }>;
+  };
+
+  if (!Array.isArray(entries) || entries.length === 0 || entries.length > 20) {
+    res.status(400).json({ error: 'Daftar kredensial harus berisi antara 1 hingga 20 entri.' });
+    return;
+  }
+
+  let registered = 0;
+  for (const item of entries) {
+    if (
+      !item ||
+      typeof item.slotId !== 'string' ||
+      !/^[a-zA-Z0-9_-]{2,40}$/.test(item.slotId) ||
+      typeof item.secretValue !== 'string'
+    ) {
+      res.status(400).json({ error: 'Format slotId atau secretValue tidak valid.' });
+      return;
+    }
+    const trimmed = item.secretValue.trim();
+    if (trimmed.length < 4 || trimmed.length > 1024) {
+      res.status(400).json({ error: `Panjang kunci untuk ${item.slotId} tidak valid.` });
+      return;
+    }
+    const sealed = sealSecretValue(trimmed);
+    serverSealedVault.set(item.slotId, sealed.sealedValue);
+    registered += 1;
+  }
+
+  res.json({
+    ok: true,
+    registered,
+    hasGeneral: serverSealedVault.has('general-secret-key'),
   });
 });
 
@@ -770,6 +815,158 @@ app.post('/api/accurate-config/sync-data', async (req, res) => {
       database: dbMeta,
       items,
       suppliers,
+      syncedAtIso: new Date().toISOString(),
+    });
+  } catch (err) {
+    res.status(502).json({
+      error:
+        err instanceof Error
+          ? err.message.slice(0, 240)
+          : 'Gagal menyinkronkan data dari Accurate Online.',
+    });
+  }
+});
+
+app.post('/api/accurate-config/sync-slot', async (req, res) => {
+  if (!(await verifyBearerSession(req.headers.authorization))) {
+    res.status(401).json({ error: 'Autentikasi diperlukan untuk sinkronisasi Accurate.' });
+    return;
+  }
+
+  const { slotId, freshGeneralSecret, freshBranchToken } = req.body as {
+    slotId?: unknown;
+    freshGeneralSecret?: unknown;
+    freshBranchToken?: unknown;
+  };
+
+  if (typeof slotId !== 'string' || !/^[a-zA-Z0-9_-]{2,40}$/.test(slotId)) {
+    res.status(400).json({ error: 'Parameter slotId cabang tidak valid.' });
+    return;
+  }
+
+  if (typeof freshGeneralSecret === 'string' && freshGeneralSecret.trim().length >= 4) {
+    serverSealedVault.set('general-secret-key', sealSecretValue(freshGeneralSecret.trim()).sealedValue);
+  }
+  if (typeof freshBranchToken === 'string' && freshBranchToken.trim().length >= 4) {
+    serverSealedVault.set(slotId, sealSecretValue(freshBranchToken.trim()).sealedValue);
+  }
+
+  const generalSealed = serverSealedVault.get('general-secret-key');
+  const branchSealed = serverSealedVault.get(slotId);
+
+  if (!generalSealed || !branchSealed) {
+    res.status(412).json({
+      code: 'VAULT_SLOT_MISSING',
+      missingGeneral: !generalSealed,
+      missingBranch: !branchSealed,
+      error: !generalSealed
+        ? 'General Secret Key belum terdaftar di sesi server ini. Tempel ulang General Secret Key lalu klik Simpan General Secret Key sekali lagi.'
+        : 'Token API cabang ini belum terdaftar di sesi server ini. Tempel ulang Token API cabang ini lalu klik Simpan (atau langsung klik Sinkronisasi).',
+    });
+    return;
+  }
+
+  let secretKey = '';
+  let apiToken = '';
+  try {
+    secretKey = unsealSecretValue(generalSealed);
+    apiToken = unsealSecretValue(branchSealed);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Gagal mendekripsi kredensial Accurate.',
+    });
+    return;
+  }
+
+  try {
+    const dbMeta = await resolveAccurateDatabase(apiToken, secretKey);
+    const validatedHost = isAllowedAccurateUrl(dbMeta.dbHost);
+    if (!validatedHost) {
+      res.status(400).json({ error: 'Host database Accurate tidak diizinkan.' });
+      return;
+    }
+
+    const baseHost = validatedHost.origin;
+    const itemUrl = `${baseHost}/accurate/api/item/list.do?fields=id,no,name,itemType,unitPrice,availableToSell,itemCategoryName,suspended&sp.pageSize=100`;
+    const vendorUrl = `${baseHost}/accurate/api/vendor/list.do?fields=id,vendorNo,name,billCity,contactName,suspended&sp.pageSize=100`;
+
+    const [itemResp, vendorResp] = await Promise.all([
+      fetchAccurateJson(itemUrl, apiToken, secretKey, 'GET'),
+      fetchAccurateJson(vendorUrl, apiToken, secretKey, 'GET').catch(() => ({
+        status: 200,
+        body: { s: true, d: [] as unknown[] },
+      })),
+    ]);
+
+    if (itemResp.status < 200 || itemResp.status >= 300 || itemResp.body.s === false) {
+      res.status(502).json({
+        error: extractAccurateError(itemResp.body, itemResp.status),
+        database: dbMeta,
+      });
+      return;
+    }
+
+    const rawItems = Array.isArray(itemResp.body.d) ? itemResp.body.d : [];
+    const items = rawItems
+      .filter((row): row is Record<string, unknown> => Boolean(row && typeof row === 'object'))
+      .slice(0, 100)
+      .map((row) => {
+        const rawNo = String(row.no ?? row.id ?? '').trim();
+        const safeSku = rawNo
+          .toUpperCase()
+          .replace(/[^A-Z0-9_.\-/]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 40);
+        const name = String(row.name ?? rawNo ?? 'ITEM').trim().slice(0, 120);
+        const rawCat = String(row.itemCategoryName ?? row.itemType ?? '').toUpperCase();
+        const category = rawCat.includes('AKSESORIS') || rawCat.includes('ACC')
+          ? 'AKSESORIS'
+          : rawCat.includes('GADGET') || rawCat.includes('UNIT') || rawCat.includes('HP')
+          ? 'GADGET'
+          : rawCat.includes('SCRAP')
+          ? 'SCRAP'
+          : 'SPAREPART';
+        const price = Math.max(0, Math.min(500000000, Number(row.unitPrice) || 0));
+        const availableQty = Math.max(0, Math.min(100000, Math.round(Number(row.availableToSell) || 0)));
+        const active = row.suspended === true ? false : true;
+        return {
+          accurateId: String(row.id ?? ''),
+          sku: safeSku.length >= 2 ? safeSku : `ACC-${String(row.id ?? Date.now()).slice(0, 12)}`,
+          name: name.length >= 2 ? name : `Item ${safeSku}`,
+          category,
+          price,
+          availableQty,
+          active,
+        };
+      });
+
+    const rawVendors = Array.isArray(vendorResp.body.d) ? vendorResp.body.d : [];
+    const suppliers = rawVendors
+      .filter((row): row is Record<string, unknown> => Boolean(row && typeof row === 'object'))
+      .slice(0, 60)
+      .map((row) => {
+        const rawCode = String(row.vendorNo ?? `V-${row.id ?? ''}`).trim().slice(0, 30);
+        const rawCity = String(row.billCity ?? '').trim().slice(0, 60);
+        return {
+          accurateId: String(row.id ?? ''),
+          code: rawCode.length >= 2 ? rawCode : `V-${String(row.id ?? '01').slice(0, 20)}`,
+          name: String(row.name ?? '').trim().slice(0, 100),
+          city: rawCity.length >= 2 ? rawCity : 'Indonesia',
+          contactName: String(row.contactName ?? '').trim().slice(0, 80),
+          active: row.suspended === true ? false : true,
+        };
+      })
+      .filter((v) => v.name.length >= 2);
+
+    res.json({
+      ok: true,
+      slotId,
+      database: dbMeta,
+      items,
+      suppliers,
+      itemCount: items.length,
+      supplierCount: suppliers.length,
+      message: `Terhubung ke ${dbMeta.dbAlias} (${items.length} barang · ${suppliers.length} pemasok)`,
       syncedAtIso: new Date().toISOString(),
     });
   } catch (err) {

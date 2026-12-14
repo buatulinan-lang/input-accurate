@@ -40,8 +40,9 @@ export interface UserProfile {
 export interface StaffDirectoryEntry {
   id: string;
   displayName: string;
+  email?: string;
   role: UserRole;
-  branch: BranchName;
+  branch: string;
   active: boolean;
   updatedAt?: unknown;
 }
