@@ -5,11 +5,12 @@ import {
   CheckCircle2,
   KeyRound,
   Lock,
+  RefreshCw,
   Save,
   Search,
   ShieldCheck,
 } from 'lucide-react';
-import { DEFAULT_19_BRANCHES, formatDateTime } from '../constants';
+import { DEFAULT_19_BRANCHES, formatDateTime, makeEmptyStockMap } from '../constants';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import type { AccurateSecretRecord, UserProfile } from '../types';
 
@@ -45,7 +46,9 @@ export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets }) =
 
   const [savingGeneral, setSavingGeneral] = useState(false);
   const [savingSlotId, setSavingSlotId] = useState<string | null>(null);
+  const [syncingSlotId, setSyncingSlotId] = useState<string | null>(null);
   const [savingAll, setSavingAll] = useState(false);
+  const [syncNotes, setSyncNotes] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [feedback, setFeedback] = useState<{ ok?: boolean; text: string } | null>(null);
 
   function getBranchDraft(slotId: string): BranchDraft {
@@ -72,7 +75,7 @@ export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets }) =
   }
 
   async function sealOnServer(entries: Array<{ slotId: string; secretValue: string }>) {
-    // disimpan di brankas server (Supabase, hanya terbaca server); nilai asli tidak pernah dikirim balik
+    // 2. Simpan di brankas server Supabase (inacc-api); nilai asli tidak pernah dikirim balik
     return (await panggilServer('vault_seal', { entries })) as {
       sealed: Array<{ slotId: string; sealedValue: string; maskedHint: string; fingerprint: string }>;
       vaultKeyConfigured: boolean;
@@ -197,6 +200,149 @@ export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets }) =
       });
     } finally {
       setSavingSlotId(null);
+    }
+  }
+
+  async function handleSyncSingleBranch(slotId: string) {
+    const preset = DEFAULT_19_BRANCHES.find((b) => b.slotId === slotId);
+    if (!preset) return;
+    const saved = secretBySlot[slotId];
+    const draft = getBranchDraft(slotId);
+    const branchName = (draft.branchName || saved?.branchName || preset.defaultName).trim();
+    const branchCode = (draft.branchCode || saved?.branchCode || preset.branchCode).trim().toUpperCase();
+
+    if (!generalRecord?.isConfigured) {
+      setFeedback({ text: 'Simpan General Secret Key terlebih dahulu sebelum sinkronisasi.' });
+      return;
+    }
+    if (!saved?.isConfigured) {
+      setFeedback({ text: `Simpan Token API untuk ${branchName} terlebih dahulu sebelum sinkronisasi.` });
+      return;
+    }
+
+    setSyncingSlotId(slotId);
+    setFeedback(null);
+
+    try {
+      // 1. Coba sinkronisasi melalui brankas server Supabase (inacc-api)
+      let res: Record<string, unknown> | null = null;
+      let serverErr: Error | null = null;
+      try {
+        res = (await panggilServer('vault_sync', {
+          slotId,
+          branchCode,
+          branchName,
+        })) as Record<string, unknown>;
+      } catch (err) {
+        serverErr = err instanceof Error ? err : new Error('Gagal memanggil sinkronisasi server.');
+      }
+
+      if (!res) {
+        throw serverErr || new Error('Endpoint sinkronisasi cabang belum aktif di server.');
+      }
+
+      const dbObj =
+        res.database && typeof res.database === 'object'
+          ? (res.database as { dbAlias?: string; dbId?: string })
+          : {};
+      const resolvedName = (dbObj.dbAlias || String(res.branchName || '') || branchName).slice(0, 80);
+      const rawItems = Array.isArray(res.items) ? (res.items as Array<Record<string, unknown>>) : [];
+      const rawSuppliers = Array.isArray(res.suppliers)
+        ? (res.suppliers as Array<Record<string, unknown>>)
+        : [];
+      const itemCount =
+        typeof res.itemCount === 'number' ? res.itemCount : rawItems.length;
+      const supplierCount =
+        typeof res.supplierCount === 'number' ? res.supplierCount : rawSuppliers.length;
+
+      // Perbarui nama cabang otomatis jika Accurate mengembalikan alias database
+      if (resolvedName && resolvedName !== saved.branchName) {
+        updateBranchDraft(slotId, { branchName: resolvedName });
+        await setDoc(doc(db, 'accurateSecrets', slotId), {
+          slotId,
+          kind: 'BRANCH_TOKEN',
+          branchOrder: preset.branchOrder,
+          branchCode,
+          branchName: resolvedName,
+          active: draft.active,
+          updatedByUid: currentUser.uid,
+          updatedByName: currentUser.displayName,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      // Simpan barang & pemasok hasil tarik (bila dikembalikan dalam respons)
+      if (rawItems.length > 0 || rawSuppliers.length > 0) {
+        const batch = writeBatch(db);
+        const ts = serverTimestamp();
+
+        for (const item of rawItems.slice(0, 3000)) {
+          const sku = String(item.sku || '').trim().toUpperCase();
+          if (!sku) continue;
+          const itemId = `acc-item-${sku.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 60)}`;
+          const baseStock: Record<string, number> = { ...makeEmptyStockMap() };
+          baseStock[resolvedName] = Math.max(0, Math.round(Number(item.availableQty) || 0));
+          batch.set(
+            doc(db, 'inventory', itemId),
+            {
+              sku,
+              name: String(item.name || sku).slice(0, 120),
+              category: String(item.category || 'SPAREPART'),
+              brand: 'Accurate',
+              unitCompat: '-',
+              supplierName: 'Accurate Online',
+              price: Math.max(0, Number(item.price) || 0),
+              active: item.active !== false,
+              rackLocation: '-',
+              stockByBranch: baseStock,
+              updatedByUid: currentUser.uid,
+              updatedAt: ts,
+            },
+            { merge: true }
+          );
+        }
+
+        for (const sup of rawSuppliers.slice(0, 40)) {
+          const name = String(sup.name || '').trim();
+          if (name.length < 2) continue;
+          const code = String(sup.code || `V-${Date.now()}`).slice(0, 30);
+          const supId = `acc-sup-${code.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 60)}`;
+          batch.set(
+            doc(db, 'suppliers', supId),
+            {
+              code,
+              name: name.slice(0, 100),
+              city: String(sup.city || 'Indonesia').slice(0, 60),
+              contactName: String(sup.contactName || '-').slice(0, 80),
+              category: 'Accurate Sync',
+              paymentTerms: 'NET 14',
+              active: sup.active !== false,
+              updatedAt: ts,
+            },
+            { merge: true }
+          );
+        }
+
+        await batch.commit();
+      }
+
+      const okMsg =
+        typeof res.message === 'string' && res.message.trim()
+          ? res.message.trim()
+          : `Tersinkron (${itemCount} barang · ${supplierCount} pemasok)`;
+
+      setSyncNotes((prev) => ({ ...prev, [slotId]: { ok: true, text: okMsg } }));
+      setFeedback({
+        ok: true,
+        text: `Sinkronisasi cabang ${resolvedName} selesai: ${okMsg}.`,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : `Gagal menyinkronkan data cabang ${branchName}.`;
+      setSyncNotes((prev) => ({ ...prev, [slotId]: { ok: false, text: msg } }));
+      setFeedback({ text: `Sinkronisasi ${branchName} gagal: ${msg}` });
+    } finally {
+      setSyncingSlotId(null);
     }
   }
 
@@ -553,15 +699,18 @@ export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets }) =
                 <th className="py-3 px-3 min-w-[180px]">Nama Cabang MFlash</th>
                 <th className="py-3 px-3 min-w-[260px]">Input Token API Cabang</th>
                 <th className="py-3 px-3 min-w-[180px]">Status Token</th>
-                <th className="py-3 px-4 text-right w-28">Aksi</th>
+                <th className="py-3 px-4 text-right min-w-[210px]">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200/80">
               {visibleBranches.map((slot) => {
                 const saved = secretBySlot[slot.slotId];
                 const draft = getBranchDraft(slot.slotId);
-                const isBusy = savingSlotId === slot.slotId || savingAll;
+                const isSavingRow = savingSlotId === slot.slotId || savingAll;
+                const isSyncingRow = syncingSlotId === slot.slotId;
+                const isBusy = isSavingRow || isSyncingRow;
                 const isConfigured = Boolean(saved?.isConfigured);
+                const syncNote = syncNotes[slot.slotId];
 
                 return (
                   <tr key={slot.slotId} className="hover:bg-slate-50/60 transition-colors">
@@ -621,20 +770,48 @@ export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets }) =
                           <div className="text-slate-500 mt-0.5 truncate max-w-[200px]">
                             {saved.updatedByName} · {formatDateTime(saved.updatedAt)}
                           </div>
+                          {syncNote && (
+                            <div
+                              className={`mt-0.5 truncate max-w-[220px] font-medium ${
+                                syncNote.ok ? 'text-emerald-700' : 'text-red-700'
+                              }`}
+                              title={syncNote.text}
+                            >
+                              {syncNote.text}
+                            </div>
+                          )}
                         </div>
                       ) : (
                         <span className="font-medium text-amber-700">Belum diisi</span>
                       )}
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handleSaveSingleBranch(slot.slotId)}
-                        className="h-9 px-3.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
-                      >
-                        {savingSlotId === slot.slotId ? 'Menyimpan…' : 'Simpan'}
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleSaveSingleBranch(slot.slotId)}
+                          className="h-9 px-3 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+                        >
+                          {savingSlotId === slot.slotId ? 'Menyimpan…' : 'Simpan'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy || !isConfigured || !generalRecord?.isConfigured}
+                          onClick={() => handleSyncSingleBranch(slot.slotId)}
+                          title={
+                            !generalRecord?.isConfigured
+                              ? 'Simpan General Secret Key terlebih dahulu'
+                              : !isConfigured
+                              ? 'Simpan Token API cabang ini terlebih dahulu'
+                              : `Sinkronisasi data cabang ${draft.branchName} dari Accurate`
+                          }
+                          className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${isSyncingRow ? 'animate-spin' : ''}`} />
+                          {isSyncingRow ? 'Sinkron…' : 'Sinkronisasi'}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );

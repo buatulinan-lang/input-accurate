@@ -16,13 +16,16 @@ import {
   Calculator,
   CheckSquare,
   ClipboardList,
+  ExternalLink,
   FilePlus2,
+  Globe,
   KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
   PackageCheck,
   Recycle,
+  RefreshCw,
   ShieldCheck,
   ShoppingCart,
   Wrench,
@@ -73,6 +76,12 @@ export function App() {
   const [fbUser, setFbUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [rolePreview, setRolePreview] = useState<'ALL' | UserRole>('ALL');
+  const isLivePagesDomain =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'input-accurate.pages.dev' ||
+      window.location.hostname.endsWith('.input-accurate.pages.dev'));
+  const [previewSource, setPreviewSource] = useState<'LOCAL' | 'LIVE_WEB'>('LOCAL');
+  const [liveFrameKey, setLiveFrameKey] = useState(0);
   const [activeNav, setActiveNav] = useState<NavKey>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [loginBusy, setLoginBusy] = useState(false);
@@ -258,7 +267,7 @@ export function App() {
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'staffProfiles'), limit(100)),
+        query(collection(db, 'staffProfiles'), limit(500)),
         (snap) => {
           setStaffProfiles(
             snap.docs.map((d) => ({
@@ -450,6 +459,7 @@ export function App() {
     await signOut(auth);
     setActiveNav('overview');
     setRolePreview('ALL');
+    setPreviewSource('LOCAL');
   }
 
   // Loading Screen
@@ -573,7 +583,10 @@ export function App() {
                     <button
                       key={`${group.groupTitle}-${item.key}`}
                       type="button"
-                      onClick={() => setActiveNav(item.key)}
+                      onClick={() => {
+                        setPreviewSource('LOCAL');
+                        setActiveNav(item.key);
+                      }}
                       className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
                         active
                           ? 'bg-slate-900 text-white font-semibold'
@@ -648,6 +661,7 @@ export function App() {
                           key={`mob-${group.groupTitle}-${item.key}`}
                           type="button"
                           onClick={() => {
+                            setPreviewSource('LOCAL');
                             setActiveNav(item.key);
                             setMobileMenuOpen(false);
                           }}
@@ -709,8 +723,36 @@ export function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            {profile.role === 'SUPERADMIN' && (
+          <div className="flex items-center gap-2.5 shrink-0">
+            {!isLivePagesDomain && (
+              <div className="inline-flex items-center rounded-lg border border-slate-300 bg-slate-50 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setPreviewSource('LOCAL')}
+                  className={`h-7 px-2.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                    previewSource === 'LOCAL'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Preview Terbaru
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewSource('LIVE_WEB')}
+                  className={`h-7 px-2.5 rounded-md text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
+                    previewSource === 'LIVE_WEB'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Globe className="w-3.5 h-3.5 shrink-0" />
+                  <span>input-accurate.pages.dev</span>
+                </button>
+              </div>
+            )}
+
+            {profile.role === 'SUPERADMIN' && (isLivePagesDomain || previewSource === 'LOCAL') && (
               <select
                 aria-label="Filter tampilan peran Superadmin"
                 value={rolePreview}
@@ -729,7 +771,10 @@ export function App() {
             )}
             <button
               type="button"
-              onClick={() => setActiveNav('notifications')}
+              onClick={() => {
+                setPreviewSource('LOCAL');
+                setActiveNav('notifications');
+              }}
               className="h-8 px-3 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <Bell className="w-3.5 h-3.5" />
@@ -738,6 +783,51 @@ export function App() {
           </div>
         </header>
 
+        {!isLivePagesDomain && previewSource === 'LIVE_WEB' ? (
+          <div className="flex-1 flex flex-col min-h-0">
+            <div className="bg-slate-50 border-b border-slate-200 px-4 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs text-slate-700 min-w-0">
+                <Globe className="w-4 h-4 text-slate-500 shrink-0" />
+                <span className="font-semibold text-slate-900">Website Live:</span>
+                <span className="font-mono text-slate-600 truncate">
+                  https://input-accurate.pages.dev
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setLiveFrameKey((k) => k + 1)}
+                  className="h-8 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Muat Ulang
+                </button>
+                <a
+                  href="https://input-accurate.pages.dev"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="h-8 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Buka Tab Baru
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPreviewSource('LOCAL')}
+                  className="h-8 px-3 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 whitespace-nowrap"
+                >
+                  Kembali ke Preview Terbaru
+                </button>
+              </div>
+            </div>
+            <iframe
+              key={liveFrameKey}
+              title="Preview Website Live input-accurate.pages.dev"
+              src="https://input-accurate.pages.dev"
+              className="w-full flex-1 min-h-[calc(100vh-7.5rem)] border-0 bg-white"
+            />
+          </div>
+        ) : (
         <main className="flex-1 p-4 lg:p-8 max-w-7xl w-full mx-auto">
           {activeNav === 'overview' && (
             <div className="space-y-6">
@@ -1027,6 +1117,7 @@ export function App() {
             />
           )}
         </main>
+        )}
       </div>
     </div>
   );

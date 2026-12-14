@@ -1,8 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { Clock, Copy, Check, MessageSquare, Wrench } from 'lucide-react';
 import { daysRemaining, formatRp, WORK_STATUSES } from '../constants';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { patchRecord } from '../dbClient';
 import type { ServiceOrder, UserProfile, WorkStatus } from '../types';
 
 interface Props {
@@ -92,15 +91,14 @@ export const TechnicianUnitsView: React.FC<Props> = ({ user, serviceOrders }) =>
   async function saveUpdate(orderId: string) {
     setSaving(true);
     try {
-      await updateDoc(doc(db, 'serviceOrders', orderId), {
+      await patchRecord('serviceOrders', orderId, {
         workStatus: draftStatus,
         dueDate: draftDueDate,
         techNotes: draftNotes.trim().slice(0, 400),
-        updatedAt: serverTimestamp(),
       });
       setEditingId(null);
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `serviceOrders/${orderId}`);
+    } catch {
+      // Keep editor open if saving failed
     } finally {
       setSaving(false);
     }

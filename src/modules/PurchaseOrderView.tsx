@@ -1,14 +1,8 @@
 import React, { useState } from 'react';
-import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { ArrowRight, CheckCircle2, MapPin, ShoppingCart, Sparkles, Truck } from 'lucide-react';
-import {
-  BRANCHES,
-  distanceBetweenBranches,
-  formatDateTime,
-  formatRp,
-  makeDocId,
-} from '../constants';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { BRANCHES, formatDateTime, formatRp, makeDocId } from '../constants';
+import { formatDbError, patchRecord, upsertRecord } from '../dbClient';
+import { runSmartLocalStockSearch } from '../smartMatcher';
 import type { BranchName, InventoryItem, PurchaseOrder, Supplier, UserProfile } from '../types';
 
 interface Props {
@@ -55,71 +49,32 @@ export const PurchaseOrderView: React.FC<Props> = ({
   const [notes, setNotes] = useState('');
 
   const [searching, setSearching] = useState(false);
-  const [aiError, setAiError] = useState<string | null>(null);
+  const [searchEngineMode, setSearchEngineMode] = useState<'AI' | 'LOCAL'>('AI');
   const [aiResult, setAiResult] = useState<AiStockSearchResponse | null>(null);
   const [selectedTransfer, setSelectedTransfer] = useState<BranchStockOption | null>(null);
 
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ ok?: boolean; text: string } | null>(null);
 
-  function buildLocalFallbackOptions(q: string): AiStockSearchResponse {
-    const clean = q.trim().toLowerCase();
-    const tokens = clean.split(/\s+/).filter((t) => t.length >= 2);
-    const matched = inventory.filter((item) => {
-      if (!item.active) return false;
-      const hay = `${item.sku} ${item.name} ${item.unitCompat}`.toLowerCase();
-      return hay.includes(clean) || (tokens.length > 0 && tokens.every((t) => hay.includes(t)));
-    });
-
-    const options: BranchStockOption[] = [];
-    for (const item of matched) {
-      for (const b of BRANCHES) {
-        if (b === targetBranch) continue;
-        const avail = item.stockByBranch[b] ?? 0;
-        if (avail > 0) {
-          options.push({
-            itemId: item.id,
-            sku: item.sku,
-            itemName: item.name,
-            branch: b,
-            availableStock: avail,
-            distanceKm: distanceBetweenBranches(targetBranch, b),
-            unitPrice: item.price,
-            supplierName: item.supplierName,
-            matchNote: 'Kecocokan katalog lokal',
-          });
-        }
-      }
+  function applySearchResult(result: AiStockSearchResponse, mode: 'AI' | 'LOCAL') {
+    result.branchOptions.sort((a, b) => a.distanceKm - b.distanceKm);
+    setSearchEngineMode(mode);
+    setAiResult(result);
+    const matchedItem = inventory.find((i) => i.id === result.matchedItemId);
+    if (matchedItem) {
+      setUnitPrice(String(matchedItem.price));
+      if (matchedItem.supplierName) setSupplierName(matchedItem.supplierName);
     }
-    options.sort((a, b) => a.distanceKm - b.distanceKm);
-    const topItem = matched[0];
-    if (options.length > 0) {
-      return {
-        recommendation: 'TRANSFER_BRANCH',
-        summary: `Ditemukan stok di ${options.length} cabang lain. Terdekat adalah cabang ${options[0].branch} (${options[0].distanceKm} km, stok ${options[0].availableStock} unit).`,
-        matchedItemId: options[0].itemId,
-        matchedSku: options[0].sku,
-        matchedName: options[0].itemName,
-        recommendedBranch: options[0].branch,
-        branchOptions: options,
-      };
+    if (result.branchOptions.length === 0) {
+      // Automatically move to Step 3 PO supplier when no stock exists anywhere
+      setStep(3);
     }
-    return {
-      recommendation: 'PO_SUPPLIER',
-      summary: `Tidak ditemukan stok tersedia di cabang manapun untuk "${q}". Otomatis diarahkan ke Pesanan Pembelian (PO) pemasok.`,
-      matchedItemId: topItem?.id || '',
-      matchedSku: topItem?.sku || '',
-      matchedName: topItem?.name || q.toUpperCase(),
-      recommendedBranch: '',
-      branchOptions: [],
-    };
   }
 
   async function runStep2AiSearch(e: React.FormEvent) {
     e.preventDefault();
     if (itemQuery.trim().length < 2) return;
     setSearching(true);
-    setAiError(null);
     setFeedback(null);
     setSelectedTransfer(null);
     setStep(2);
@@ -145,27 +100,14 @@ export const PurchaseOrderView: React.FC<Props> = ({
         }),
       });
       const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Gagal menjalankan AI pencarian stok.');
+      if (!res.ok || !Array.isArray(data.branchOptions)) {
+        throw new Error(data.error || 'Server AI tidak tersedia.');
       }
-      const typed = data as AiStockSearchResponse;
-      typed.branchOptions.sort((a, b) => a.distanceKm - b.distanceKm);
-      setAiResult(typed);
-      const matchedItem = inventory.find((i) => i.id === typed.matchedItemId);
-      if (matchedItem) {
-        setUnitPrice(String(matchedItem.price));
-        if (matchedItem.supplierName) setSupplierName(matchedItem.supplierName);
-      }
-      if (typed.branchOptions.length === 0) {
-        // Automatically move to Step 3 PO supplier when no stock exists anywhere
-        setStep(3);
-      }
-    } catch (err) {
-      setAiError(
-        err instanceof Error
-          ? `${err.message} — Gunakan tombol "Gunakan Cek Katalog Langsung" di bawah jika ingin melanjutkan secara manual.`
-          : 'Gagal menghubungi AI server.'
-      );
+      applySearchResult(data as AiStockSearchResponse, 'AI');
+    } catch {
+      // Seamless automatic fallback to smart synonym + Haversine nearest-branch matcher
+      const fallback = runSmartLocalStockSearch(itemQuery.trim(), targetBranch, inventory);
+      applySearchResult(fallback, 'LOCAL');
     } finally {
       setSearching(false);
     }
@@ -180,7 +122,7 @@ export const PurchaseOrderView: React.FC<Props> = ({
     const totalAmount = parsedQty * opt.unitPrice;
 
     try {
-      await setDoc(doc(db, 'purchaseOrders', id), {
+      await upsertRecord('purchaseOrders', id, {
         poNumber,
         orderType: 'TRANSFER_BRANCH',
         itemId: opt.itemId,
@@ -204,11 +146,8 @@ export const PurchaseOrderView: React.FC<Props> = ({
         reviewedByUid: user.uid,
         reviewedByName: 'Auto Transfer Antar Cabang',
         reviewNote: `Diambil dari cabang terdekat ${opt.branch} (${opt.distanceKm} km)`,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       });
 
-      // Reserve/deduct from source branch stock
       const sourceItem = inventory.find((i) => i.id === opt.itemId);
       if (sourceItem && BRANCHES.includes(opt.branch as BranchName)) {
         const srcBr = opt.branch as BranchName;
@@ -216,10 +155,9 @@ export const PurchaseOrderView: React.FC<Props> = ({
           ...sourceItem.stockByBranch,
           [srcBr]: Math.max(0, (sourceItem.stockByBranch[srcBr] ?? 0) - parsedQty),
         };
-        await updateDoc(doc(db, 'inventory', sourceItem.id), {
+        await patchRecord('inventory', sourceItem.id, {
           stockByBranch: nextStock,
           updatedByUid: user.uid,
-          updatedAt: serverTimestamp(),
         });
       }
 
@@ -233,7 +171,7 @@ export const PurchaseOrderView: React.FC<Props> = ({
       setAiResult(null);
       setSelectedTransfer(null);
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `purchaseOrders/${id}`);
+      setFeedback({ text: formatDbError(err, 'Gagal memproses transfer stok antar cabang.') });
     } finally {
       setSaving(false);
     }
@@ -250,7 +188,7 @@ export const PurchaseOrderView: React.FC<Props> = ({
     const itemNameFinal = (aiResult?.matchedName || itemQuery).trim().toUpperCase().slice(0, 120);
 
     try {
-      await setDoc(doc(db, 'purchaseOrders', id), {
+      await upsertRecord('purchaseOrders', id, {
         poNumber,
         orderType: 'PO_SUPPLIER',
         itemId: aiResult?.matchedItemId || '',
@@ -277,8 +215,6 @@ export const PurchaseOrderView: React.FC<Props> = ({
         reviewedByUid: '',
         reviewedByName: '',
         reviewNote: '',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       });
 
       setFeedback({
@@ -290,7 +226,7 @@ export const PurchaseOrderView: React.FC<Props> = ({
       setNotes('');
       setAiResult(null);
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `purchaseOrders/${id}`);
+      setFeedback({ text: formatDbError(err, 'Gagal menyimpan Pesanan Pembelian.') });
     } finally {
       setSaving(false);
     }
@@ -475,29 +411,22 @@ export const PurchaseOrderView: React.FC<Props> = ({
             </div>
           )}
 
-          {aiError && !searching && (
-            <div className="p-4 rounded-lg bg-red-50 border border-red-200 text-sm text-red-900 space-y-3">
-              <p>{aiError}</p>
-              <button
-                type="button"
-                onClick={() => {
-                  const fallback = buildLocalFallbackOptions(itemQuery);
-                  setAiResult(fallback);
-                  setAiError(null);
-                  if (fallback.branchOptions.length === 0) setStep(3);
-                }}
-                className="h-9 px-4 rounded-lg bg-slate-900 text-white text-xs font-semibold"
-              >
-                Gunakan Cek Katalog Langsung
-              </button>
-            </div>
-          )}
-
           {aiResult && !searching && (
             <>
-              <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 text-sm text-slate-800">
-                <span className="font-semibold text-slate-900">Ringkasan AI: </span>
-                {aiResult.summary}
+              <div className="p-4 rounded-lg bg-slate-50 border border-slate-200 text-sm text-slate-800 space-y-1">
+                <div>
+                  <span className="font-semibold text-slate-900">
+                    {searchEngineMode === 'AI'
+                      ? 'Ringkasan AI: '
+                      : 'Ringkasan Pencarian Cerdas Cabang: '}
+                  </span>
+                  {aiResult.summary}
+                </div>
+                {searchEngineMode === 'LOCAL' && (
+                  <p className="text-xs text-slate-500">
+                    Berjalan dengan pencocokan sinonim katalog &amp; jarak cabang otomatis (tanpa memerlukan kunci Gemini).
+                  </p>
+                )}
               </div>
 
               {aiResult.branchOptions.length > 0 ? (

@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
-import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { ArrowRight, CheckCircle2, FileCheck2, Recycle } from 'lucide-react';
 import { BRANCHES, formatDateTime, formatRp, makeDocId, SCRAP_GRADES } from '../constants';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { formatDbError, patchRecord, upsertRecord } from '../dbClient';
 import type { BranchName, ScrapGrade, ScrapOrder, UserProfile } from '../types';
 
 interface Props {
@@ -46,7 +45,7 @@ export const ScrapFlowView: React.FC<Props> = ({ user, scrapOrders }) => {
     const scrapNumber = `SCR-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`;
 
     try {
-      await setDoc(doc(db, 'scrapOrders', id), {
+      await upsertRecord('scrapOrders', id, {
         scrapNumber,
         fpNumber: '',
         branch,
@@ -64,8 +63,6 @@ export const ScrapFlowView: React.FC<Props> = ({ user, scrapOrders }) => {
         reviewedByUid: '',
         reviewedByName: '',
         reviewNote: '',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       });
 
       setItemName('');
@@ -75,7 +72,7 @@ export const ScrapFlowView: React.FC<Props> = ({ user, scrapOrders }) => {
         `Pengajuan Scrap ${scrapNumber} (${formatRp(netValue)}) berhasil dikirim ke Store Leader untuk approval.`
       );
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `scrapOrders/${id}`);
+      setFeedback(formatDbError(err, 'Gagal mengajukan data scrap.'));
     } finally {
       setSaving(false);
     }
@@ -86,25 +83,23 @@ export const ScrapFlowView: React.FC<Props> = ({ user, scrapOrders }) => {
     setFeedback(null);
     try {
       if (nextStatus === 'IN_PROCESS') {
-        await updateDoc(doc(db, 'scrapOrders', order.id), {
+        await patchRecord('scrapOrders', order.id, {
           status: 'IN_PROCESS',
           notes: `${order.notes ? order.notes + ' | ' : ''}Proses bongkar & serah terima dimulai oleh ${user.displayName}`.slice(0, 300),
-          updatedAt: serverTimestamp(),
         });
         setFeedback(`${order.scrapNumber} masuk tahap Proses Scrap / Serah Terima Fisik.`);
       } else {
         const fpNumber = `FP-SCR-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`;
-        await updateDoc(doc(db, 'scrapOrders', order.id), {
+        await patchRecord('scrapOrders', order.id, {
           status: 'INVOICED',
           fpNumber,
-          updatedAt: serverTimestamp(),
         });
         setFeedback(
           `Faktur Penjualan Scrap ${fpNumber} berhasil diterbitkan untuk ${order.scrapNumber} (${formatRp(order.netValue)}).`
         );
       }
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `scrapOrders/${order.id}`);
+      setFeedback(formatDbError(err, 'Gagal memperbarui status scrap.'));
     } finally {
       setSaving(false);
     }

@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from 'react';
-import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { Bell, CheckCircle2, XCircle } from 'lucide-react';
 import {
   BRANCHES,
@@ -9,7 +8,7 @@ import {
   makeDocId,
   makeEmptyStockMap,
 } from '../constants';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { formatDbError, patchRecord, upsertRecord } from '../dbClient';
 import type {
   BranchName,
   CatalogRequest,
@@ -47,7 +46,7 @@ export const OpenPPMonitorView: React.FC<OpenPPProps> = ({ user, serviceOrders }
     setFeedback(null);
     const id = makeDocId('notif');
     try {
-      await setDoc(doc(db, 'notifications', id), {
+      await upsertRecord('notifications', id, {
         title: `Pengingat Penutupan PP ${order.ppNumber}`,
         message: `Mohon Crew Store & Teknisi cabang ${order.branch} menindaklanjuti ${order.ppNumber} (${order.customerName} · ${order.unitBrand} ${order.unitModel}, status: ${order.workStatus}) agar segera diproses menjadi Faktur Penjualan.`,
         priority: daysRemaining(order.dueDate) < 0 ? 'URGENT' : 'IMPORTANT',
@@ -57,12 +56,10 @@ export const OpenPPMonitorView: React.FC<OpenPPProps> = ({ user, serviceOrders }
         senderName: user.displayName,
         senderRole: user.role,
         readByUids: [user.uid],
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       });
       setFeedback(`Pengingat push notifikasi terkirim ke tim cabang ${order.branch} untuk ${order.ppNumber}.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `notifications/${id}`);
+      setFeedback(formatDbError(err, 'Gagal mengirim pengingat.'));
     } finally {
       setRemindingId(null);
     }
@@ -247,12 +244,11 @@ export const SLApprovalCenterView: React.FC<ApprovalProps> = ({
     setBusyId(po.id);
     setFeedback(null);
     try {
-      await updateDoc(doc(db, 'purchaseOrders', po.id), {
+      await patchRecord('purchaseOrders', po.id, {
         status: approve ? 'APPROVED_SL' : 'REJECTED',
         reviewedByUid: user.uid,
         reviewedByName: user.displayName,
         reviewNote: (reviewNotes[po.id] || (approve ? 'Disetujui SL' : 'Ditolak SL')).slice(0, 240),
-        updatedAt: serverTimestamp(),
       });
       setFeedback(
         approve
@@ -260,7 +256,7 @@ export const SLApprovalCenterView: React.FC<ApprovalProps> = ({
           : `Pesanan Pembelian ${po.poNumber} ditolak.`
       );
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `purchaseOrders/${po.id}`);
+      setFeedback(formatDbError(err, 'Gagal memproses persetujuan PO.'));
     } finally {
       setBusyId(null);
     }
@@ -281,7 +277,7 @@ export const SLApprovalCenterView: React.FC<ApprovalProps> = ({
           )
             ? (req.category as ItemCategory)
             : 'SPAREPART';
-          await setDoc(doc(db, 'inventory', itemId), {
+          await upsertRecord('inventory', itemId, {
             sku: cleanSku,
             name: req.itemName.toUpperCase().slice(0, 120),
             category: cat,
@@ -293,11 +289,10 @@ export const SLApprovalCenterView: React.FC<ApprovalProps> = ({
             rackLocation: 'RAK-BARU',
             stockByBranch: makeEmptyStockMap(),
             updatedByUid: user.uid,
-            updatedAt: serverTimestamp(),
           });
         } else if (req.type === 'SUPPLIER_NEW') {
           const supId = makeDocId('sup');
-          await setDoc(doc(db, 'suppliers', supId), {
+          await upsertRecord('suppliers', supId, {
             code: `SUP-${Date.now().toString().slice(-4)}`,
             name: (req.supplierName || req.itemName).slice(0, 100),
             city: (req.supplierCity || 'Jakarta').slice(0, 60),
@@ -305,36 +300,31 @@ export const SLApprovalCenterView: React.FC<ApprovalProps> = ({
             category: (req.category || 'SPAREPART').slice(0, 60),
             paymentTerms: 'TOP 14 Hari',
             active: true,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
           });
         } else if (req.type === 'ACTIVATE' && req.targetItemId) {
           const existsItem = inventory.find((i) => i.id === req.targetItemId);
           if (existsItem) {
-            await updateDoc(doc(db, 'inventory', req.targetItemId), {
+            await patchRecord('inventory', req.targetItemId, {
               active: req.targetActive,
               updatedByUid: user.uid,
-              updatedAt: serverTimestamp(),
             });
           }
         } else if (req.type === 'RENAME' && req.targetItemId && req.newName) {
           const existsItem = inventory.find((i) => i.id === req.targetItemId);
           if (existsItem) {
-            await updateDoc(doc(db, 'inventory', req.targetItemId), {
+            await patchRecord('inventory', req.targetItemId, {
               name: req.newName.toUpperCase().slice(0, 120),
               updatedByUid: user.uid,
-              updatedAt: serverTimestamp(),
             });
           }
         }
       }
 
-      await updateDoc(doc(db, 'catalogRequests', req.id), {
+      await patchRecord('catalogRequests', req.id, {
         status: approve ? 'APPROVED' : 'REJECTED',
         reviewedByUid: user.uid,
         reviewedByName: user.displayName,
         reviewNote: (reviewNotes[req.id] || (approve ? 'Disetujui SL' : 'Ditolak SL')).slice(0, 240),
-        updatedAt: serverTimestamp(),
       });
 
       setFeedback(
@@ -343,7 +333,7 @@ export const SLApprovalCenterView: React.FC<ApprovalProps> = ({
           : `Request ${req.itemName} ditolak.`
       );
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `catalogRequests/${req.id}`);
+      setFeedback(formatDbError(err, 'Gagal memproses persetujuan katalog.'));
     } finally {
       setBusyId(null);
     }
@@ -353,12 +343,11 @@ export const SLApprovalCenterView: React.FC<ApprovalProps> = ({
     setBusyId(s.id);
     setFeedback(null);
     try {
-      await updateDoc(doc(db, 'scrapOrders', s.id), {
+      await patchRecord('scrapOrders', s.id, {
         status: approve ? 'APPROVED_SL' : 'REJECTED',
         reviewedByUid: user.uid,
         reviewedByName: user.displayName,
         reviewNote: (reviewNotes[s.id] || (approve ? 'Disetujui SL' : 'Ditolak SL')).slice(0, 240),
-        updatedAt: serverTimestamp(),
       });
       setFeedback(
         approve
@@ -366,7 +355,7 @@ export const SLApprovalCenterView: React.FC<ApprovalProps> = ({
           : `Pengajuan Scrap ${s.scrapNumber} ditolak.`
       );
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `scrapOrders/${s.id}`);
+      setFeedback(formatDbError(err, 'Gagal memproses persetujuan scrap.'));
     } finally {
       setBusyId(null);
     }
@@ -379,13 +368,12 @@ export const SLApprovalCenterView: React.FC<ApprovalProps> = ({
       const fpNumber = approve
         ? `FP-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`
         : '';
-      await updateDoc(doc(db, 'serviceOrders', o.id), {
+      await patchRecord('serviceOrders', o.id, {
         status: approve ? 'INVOICED' : 'REJECTED',
         fpNumber,
         reviewedByUid: user.uid,
         reviewedByName: user.displayName,
         reviewNote: (reviewNotes[o.id] || (approve ? 'Faktur disetujui SL' : 'Perlu revisi')).slice(0, 240),
-        updatedAt: serverTimestamp(),
       });
       setFeedback(
         approve
@@ -393,7 +381,7 @@ export const SLApprovalCenterView: React.FC<ApprovalProps> = ({
           : `Pengajuan Faktur ${o.ppNumber} dikembalikan ke Crew Store.`
       );
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `serviceOrders/${o.id}`);
+      setFeedback(formatDbError(err, 'Gagal memproses persetujuan faktur.'));
     } finally {
       setBusyId(null);
     }
