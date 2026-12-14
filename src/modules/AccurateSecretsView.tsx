@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { doc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
+import { doc, panggilServer, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import {
   AlertCircle,
   CheckCircle2,
@@ -72,29 +72,9 @@ export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets }) =
   }
 
   async function sealOnServer(entries: Array<{ slotId: string; secretValue: string }>) {
-    const idToken = await auth.currentUser?.getIdToken();
-    if (!idToken) {
-      throw new Error('Sesi login tidak ditemukan. Silakan masuk ulang.');
-    }
-    const res = await fetch('/api/accurate-config/seal', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${idToken}`,
-      },
-      body: JSON.stringify({ entries }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error || 'Gagal mengenkripsi kredensial di server.');
-    }
-    return data as {
-      sealed: Array<{
-        slotId: string;
-        sealedValue: string;
-        maskedHint: string;
-        fingerprint: string;
-      }>;
+    // disimpan di brankas server (Supabase, hanya terbaca server); nilai asli tidak pernah dikirim balik
+    return (await panggilServer('vault_seal', { entries })) as {
+      sealed: Array<{ slotId: string; sealedValue: string; maskedHint: string; fingerprint: string }>;
       vaultKeyConfigured: boolean;
     };
   }
@@ -132,7 +112,7 @@ export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets }) =
       setGeneralSecretInput('');
       setFeedback({
         ok: true,
-        text: `General Secret Key berhasil dienkripsi dan disimpan (${item.maskedHint}). Nilai asli tidak ditampilkan lagi demi keamanan.`,
+        text: `General Secret Key tersimpan di server (${item.maskedHint}). Nilai asli tidak ditampilkan lagi demi keamanan.`,
       });
     } catch (err) {
       if (err instanceof Error && err.message.includes('Missing or insufficient permissions')) {
@@ -205,7 +185,7 @@ export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets }) =
       setFeedback({
         ok: true,
         text: tokenRaw
-          ? `Token API cabang ${cleanName} berhasil dienkripsi dan disimpan (${maskedHint}).`
+          ? `Token API cabang ${cleanName} tersimpan di server (${maskedHint}).`
           : `Pengaturan cabang ${cleanName} berhasil diperbarui tanpa mengubah token eksisting.`,
       });
     } catch (err) {
@@ -339,7 +319,7 @@ export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets }) =
 
       setFeedback({
         ok: true,
-        text: `${changedSlots.length} cabang berhasil disimpan (${toSeal.length} Token API baru dienkripsi).`,
+        text: `${changedSlots.length} cabang berhasil disimpan (${toSeal.length} Token API baru disimpan).`,
       });
     } catch (err) {
       if (err instanceof Error && err.message.includes('Missing or insufficient permissions')) {
@@ -412,7 +392,7 @@ export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets }) =
               generalRecord?.isConfigured ? 'text-emerald-700' : 'text-amber-700'
             }`}
           >
-            {generalRecord?.isConfigured ? 'Terisi & Terenkripsi' : 'Belum Diisi'}
+            {generalRecord?.isConfigured ? 'Terisi' : 'Belum Diisi'}
           </p>
           <p className="text-xs text-slate-500 mt-0.5 font-mono">
             {generalRecord?.isConfigured ? generalRecord.maskedHint : 'Wajib diisi untuk signature API'}
@@ -435,7 +415,7 @@ export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets }) =
             <ShieldCheck className="w-4 h-4 text-emerald-700" /> Khusus Superadmin (Write-Only)
           </p>
           <p className="text-xs text-slate-500 mt-1">
-            Terenkripsi di server sebelum disimpan; nilai asli tidak ditampilkan kembali.
+            Disimpan di server dan tidak bisa dibaca dari browser; nilai asli tidak ditampilkan kembali.
           </p>
         </div>
       </div>
@@ -510,7 +490,7 @@ export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets }) =
             disabled={savingGeneral || generalSecretInput.trim().length < 4}
             className="h-10 px-5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-500 whitespace-nowrap shrink-0 transition-colors"
           >
-            {savingGeneral ? 'Mengenkripsi & Menyimpan…' : 'Simpan General Secret Key'}
+            {savingGeneral ? 'Menyimpan…' : 'Simpan General Secret Key'}
           </button>
         </div>
       </form>

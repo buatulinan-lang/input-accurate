@@ -1,6 +1,24 @@
 // Pengganti 'firebase/firestore' yang menyimpan data di Supabase (tabel hub_docs).
 // Hanya fungsi yang dipakai aplikasi yang disediakan.
-import { supabase } from '../supabase';
+import { supabase, SUPABASE_URL, SUPABASE_KEY } from '../supabase';
+
+// Rahasia Accurate (token per cabang) tidak disimpan di tabel data umum,
+// tetapi lewat server inacc-api ke brankas tertutup. Browser hanya melihat status & 4 karakter terakhir.
+const KOLEKSI_BRANKAS = 'accurateSecrets';
+export async function panggilServer(aksi: string, data: unknown) {
+  const { data: s } = await supabase.auth.getSession();
+  const r = await fetch(`${SUPABASE_URL}/functions/v1/inacc-api`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${s.session?.access_token ?? ''}`, apikey: SUPABASE_KEY },
+    body: JSON.stringify({ aksi, data }),
+  });
+  let j: any = {};
+  try { j = await r.json(); } catch { /* bukan JSON */ }
+  if (!r.ok) throw new Error(j.error || `Server menolak (HTTP ${r.status})`);
+  return j;
+}
+const pendengarBrankas = new Set<() => void>();
+const segarkanBrankas = () => pendengarBrankas.forEach((f) => f());
 
 const SERVER_TS = '__serverTimestamp__';
 
@@ -75,6 +93,11 @@ function gagal(error: { message: string } | null, op: string, path: string) {
 }
 
 export async function getDoc(ref: DocumentReference) {
+  if (ref.koleksi === KOLEKSI_BRANKAS) {
+    const all = await getDocs(collection(null, KOLEKSI_BRANKAS));
+    const d = all.docs.find((x) => x.id === ref.id);
+    return new DocSnap(ref.id, d ? (d.data() as Record<string, unknown>) : null, ref);
+  }
   const { data, error } = await supabase.from('hub_docs').select('data').eq('koleksi', ref.koleksi).eq('id', ref.id).maybeSingle();
   gagal(error, 'get', ref.path);
   return new DocSnap(ref.id, (data?.data as Record<string, unknown>) ?? null, ref);
@@ -82,6 +105,10 @@ export async function getDoc(ref: DocumentReference) {
 export const getDocFromServer = getDoc;
 
 export async function getDocs(q: Query | CollectionReference) {
+  if (q.koleksi === KOLEKSI_BRANKAS) {
+    const j = await panggilServer('vault_status', {});
+    return new QuerySnap((j.hasil ?? []).map((d: any) => new DocSnap(d.slotId, { ...d, updatedAt: d.updatedAt ? { __ts: d.updatedAt } : null }, doc(null, KOLEKSI_BRANKAS, d.slotId))));
+  }
   let r = supabase.from('hub_docs').select('id,data').eq('koleksi', q.koleksi).order('diubah', { ascending: false });
   if ('max' in q && q.max) r = r.limit(q.max);
   const { data, error } = await r;
@@ -89,7 +116,13 @@ export async function getDocs(q: Query | CollectionReference) {
   return new QuerySnap((data ?? []).map((d) => new DocSnap(d.id, d.data as Record<string, unknown>, doc(null, q.koleksi, d.id))));
 }
 
-export async function setDoc(ref: DocumentReference, data: Record<string, unknown>, opts?: { merge?: boolean }) {
+export async function setDoc(ref: DocumentReference, data: Record<string, unknown>, opts?: { merge?: boolean }): Promise<void> {
+  if (ref.koleksi === KOLEKSI_BRANKAS) {
+    // hanya nama/kode/urutan/aktif; nilai rahasia sudah disimpan lewat vault_seal
+    await panggilServer('vault_meta', { items: [{ slotId: ref.id, branchOrder: data.branchOrder, branchCode: data.branchCode, branchName: data.branchName, active: data.active }] });
+    segarkanBrankas();
+    return;
+  }
   if (opts?.merge) {
     const ada = await getDoc(ref);
     if (ada.exists()) return updateDoc(ref, data);
@@ -102,7 +135,8 @@ export async function addDoc(col: CollectionReference, data: Record<string, unkn
   await setDoc(ref, data);
   return ref;
 }
-export async function updateDoc(ref: DocumentReference, data: Record<string, unknown>) {
+export async function updateDoc(ref: DocumentReference, data: Record<string, unknown>): Promise<void> {
+  if (ref.koleksi === KOLEKSI_BRANKAS) return setDoc(ref, data);
   const { error } = await supabase.rpc('hub_update', { p_koleksi: ref.koleksi, p_id: ref.id, p_patch: siapkan(data) });
   gagal(error, 'update', ref.path);
 }
@@ -137,6 +171,10 @@ export function onSnapshot(
     } catch (e) { if (hidup) onError?.(e); }
   };
   muat();
+  if (target.koleksi === KOLEKSI_BRANKAS) {
+    pendengarBrankas.add(muat);
+    return () => { hidup = false; pendengarBrankas.delete(muat); };
+  }
   const ch = supabase
     .channel(`hub-${target.koleksi}-${++nomor}`)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'hub_docs', filter: `koleksi=eq.${target.koleksi}` }, () => {
