@@ -104,10 +104,10 @@ const paintAny=()=>S.view==='jual'?paintJ():paint();
 const ppById=id=>S.pps.find(p=>p.id===id);
 
 /* ===== Server ===== */
-async function api(aksi,data,quiet){
+async function api(aksi,data,quiet,adm){
   const {data:ss}=await sb.auth.getSession();const tok=ss.session&&ss.session.access_token;
   let r;
-  try{r=await fetch(CFG.API,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+tok,apikey:CFG.SUPABASE_KEY},body:JSON.stringify({aksi,data})})}
+  try{r=await fetch(adm?CFG.API.replace('/inacc-api','/inacc-admin'):CFG.API,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+tok,apikey:CFG.SUPABASE_KEY},body:JSON.stringify({aksi,data})})}
   catch(e){if(quiet)return null;throw new Error('Tidak bisa menghubungi server')}
   const j=await r.json().catch(()=>({}));
   if(!r.ok){if(quiet)return null;throw new Error(j.error||('Gagal ('+r.status+')'))}
@@ -294,12 +294,12 @@ function render(){
   <button class="btn" style="width:100%;margin-top:14px" ${S.loginBusy?'disabled':''}>${S.loginBusy?'Memeriksa…':'Masuk'}</button></form>
   ${S.loginMsg?`<div class="msg ${S.loginMsg.bad?'bad':'ok'}" role="status">${esc(S.loginMsg.t)}</div>`:''}</div>`;return}
   const q=S.queue.length,open=S.pps.filter(p=>p.status==='open').length,oj=S.pj.filter(p=>p.status==='open').length;
-  const nav=[['buat','Nota Service'],['lanjut','Lanjutkan PP',open],['jual','Nota Penjualan',oj],...(role()==='SL'?[['acc','Persetujuan SL',q]]:[]),['log','Log Aktivitas'],...(S.kelola?[['set','Pengaturan Accurate']]:[])];
+  const nav=[['buat','Nota Service'],['lanjut','Lanjutkan PP',open],['jual','Nota Penjualan',oj],...(role()==='SL'?[['acc','Persetujuan SL',q]]:[]),['log','Log Aktivitas'],...(S.kelola?[['user','Pengguna'],['set','Pengaturan Accurate']]:[])];
   r.innerHTML=`<div class="app"><aside class="glass side"><div class="logo"><b>M</b><span style="font-weight:700">Input Accurate</span></div>
   ${nav.map(([k,t,n])=>`<button class="nav ${S.view===k?'on':''}" data-nav="${k}">${t}${n?`<span class="cnt">${n}</span>`:''}</button>`).join('')}
   <div class="me"><strong>${esc(S.user)}</strong>${role()==='SL'?'Store Leader':'Admin'} · ${esc(cabang())}<br><button class="simbtn" style="margin-top:8px" data-out>Keluar</button></div></aside>
   <main id="m"></main></div>`;
-  ({buat:vBuat,lanjut:vLanjut,jual:vJual,acc:vAcc,log:vLog,set:vSet})[S.view]();
+  ({buat:vBuat,lanjut:vLanjut,jual:vJual,acc:vAcc,log:vLog,set:vSet,user:vUser})[S.view]();
 }
 const head=(k,t,extra='')=>{const fl=S.flash;S.flash=null;return `<div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;align-items:flex-end"><div><div class="kick">${k}</div><h1>${t}</h1></div>${extra}</div>
 ${fl?`<div class="msg ${fl.bad?'bad':'ok'}" role="status" style="margin:0">${esc(fl.t)}</div>`:''}`};
@@ -456,6 +456,26 @@ function vSet(){
   <form id="kf" autocomplete="off">${KRED_INFO.map(([k,t,ph,ty])=>`<div style="margin-bottom:12px"><label class="l" for="k_${k}">${t}</label><input class="i" id="k_${k}" data-k="${k}" type="${ty}" placeholder="${ph}" autocomplete="off" spellcheck="false"><div style="margin-top:4px">${baris(k)}</div></div>`).join('')}
   <button class="btn" ${S.busy?'disabled':''}>${S.busy?'Menyimpan…':'Simpan'}</button></form></section>`;
 }
+const ufBlank=()=>({email:'',role:'ADMIN',cabang:'',aktif:true,kelola:false,edit:false});
+function vUser(){
+  const u=S.uf||(S.uf=ufBlank()),list=S.users||[];
+  const cab=[...new Set(list.map(x=>x.cabang))].sort();
+  const pw=S.tmpPw?`<div class="msg ok" style="margin:0 0 12px">Kata sandi sementara untuk <b>${esc(S.tmpPw.email)}</b>: <code style="font-size:16px;user-select:all">${esc(S.tmpPw.pw)}</code><div class="small">Hanya tampil sekali. Sampaikan ke pengguna dan minta diganti.</div></div>`:'';
+  $('#m').innerHTML=head('Panel admin','Pengguna dan hak akses')+pw+
+  `<section class="glass card"><h2>${u.edit?'Ubah pengguna':'Tambah pengguna'}</h2>
+  <form id="uf" autocomplete="off"><div class="grid3">
+   <div><label class="l" for="u_email">Email <span class="req">*</span></label><input class="i" id="u_email" data-u="email" type="email" value="${esc(u.email)}" ${u.edit?'readonly':''} placeholder="nama@email.com"></div>
+   <div><label class="l" for="u_role">Peran <span class="req">*</span></label><select class="i" id="u_role" data-u="role"><option value="ADMIN" ${u.role==='ADMIN'?'selected':''}>Admin</option><option value="SL" ${u.role==='SL'?'selected':''}>Store Leader</option></select></div>
+   <div><label class="l" for="u_cabang">Cabang <span class="req">*</span></label><input class="i" id="u_cabang" data-u="cabang" list="dlcab" value="${esc(u.cabang)}" placeholder="mis. Pejaten"><datalist id="dlcab">${cab.map(c=>`<option value="${esc(c)}">`).join('')}</datalist></div>
+  </div>
+  <div style="display:flex;flex-wrap:wrap;gap:18px;margin:12px 0"><label class="toggle"><input type="checkbox" data-u="aktif" ${u.aktif?'checked':''}>Aktif</label>
+   <label class="toggle"><input type="checkbox" data-u="kelola" ${u.kelola?'checked':''}>Pengelola (akses penuh: panel pengguna dan Pengaturan Accurate)</label></div>
+  <div style="display:flex;gap:8px"><button class="btn" ${S.busy?'disabled':''}>${S.busy?'Menyimpan…':(u.edit?'Simpan perubahan':'Tambah pengguna')}</button>${u.edit?'<button type="button" class="btn ghost" data-ubatal>Batal</button>':''}</div>
+  <p class="small" style="margin-bottom:0">Pengguna baru langsung mendapat akun login dengan kata sandi sementara. Tidak ada tombol hapus: untuk mencabut akses, hapus centang Aktif.</p></form></section>
+  <section class="glass card"><h2>Daftar pengguna (${list.length})</h2>${list.length?`<div style="overflow:auto"><table><thead><tr><th>Email</th><th>Peran</th><th>Cabang</th><th>Status</th><th>Akses</th><th></th></tr></thead><tbody>
+  ${list.map(x=>`<tr><td><b>${esc(x.email)}</b></td><td>${x.role==='SL'?'Store Leader':'Admin'}</td><td>${esc(x.cabang)}</td><td><span class="tag ${x.aktif?'':'bad'}">${x.aktif?'Aktif':'Nonaktif'}</span></td><td>${x.kelola_kredensial?'<span class="tag dark">Pengelola</span>':''}</td>
+  <td style="white-space:nowrap"><button class="btn sm ghost" data-uedit="${esc(x.email)}">Ubah</button> ${S.rs===x.email?`<button class="btn sm" data-ureset2="${esc(x.email)}">Ya, reset sandi</button>`:`<button class="btn sm ghost" data-ureset="${esc(x.email)}">Reset sandi</button>`}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">Belum ada pengguna.</div>'}</section>`;
+}
 function vLog(){
   $('#m').innerHTML=head('Log Aktivitas','Siapa mengajukan apa')+
   `<section class="glass card"><p class="small" style="margin-top:0">Log hanya bisa ditambah, tidak bisa diedit atau dihapus. PIN / pola customer tidak pernah dicatat. ${role()==='SL'?'Menampilkan seluruh aktivitas cabang '+esc(cabang())+'.':'Menampilkan aktivitas Anda.'}</p>${S.log.length?`<div style="overflow-x:auto"><table class="stack"><thead><tr><th style="width:15%">Waktu</th><th style="width:25%">Email</th><th style="width:20%">Aksi</th><th style="width:20%">Dokumen</th><th style="width:20%">Status</th></tr></thead><tbody>
@@ -467,10 +487,16 @@ function reset(){S.notaPS=null;S.f=blank();S.j=blankJ();S.scanned=[];S.msg=null;
 document.addEventListener('click',async e=>{
   const t=e.target.closest('button');if(!t)return;const d=t.dataset;
   if('out' in d){await sb.auth.signOut();S.user=null;S.me=null;S.kelola=false;S.kred=null;S.loginMsg=null;sessionStorage.removeItem('inacc-login');render();return}
+  if(d.uedit){const x=(S.users||[]).find(y=>y.email===d.uedit);if(x){S.uf={email:x.email,role:x.role,cabang:x.cabang,aktif:x.aktif,kelola:x.kelola_kredensial,edit:true};S.tmpPw=null;S.rs=null;render();window.scrollTo(0,0)}return}
+  if(d.ubatal){S.uf=ufBlank();render();return}
+  if(d.ureset){S.rs=d.ureset;render();return}
+  if(d.ureset2){if(S.busy)return;S.busy=true;S.rs=null;S.tmpPw=null;render();
+    try{const r=await api('user_reset',{email:d.ureset2},false,true);S.tmpPw={email:d.ureset2,pw:r.sandi};flash('Kata sandi direset.')}catch(er){flash(er.message,1)}
+    S.busy=false;render();return}
   if(d.pelpick){const [k,i]=d.pelpick.split('|');const p=PRES[+i];if(!p)return;const o=k==='j'?S.j:S.f;
     o.pel={no:p.no,nama:p.nama};o.nama=p.nama;if(!o.hp&&p.hp)o.hp=p.hp;PRES=[];k==='j'?vJual():rerender();return}
   if(d.pelclear){const o=d.pelclear==='j'?S.j:S.f;o.pel=null;o.nama='';d.pelclear==='j'?vJual():rerender();return}
-  if(d.nav){S.view=d.nav;reset();if(['acc','log','lanjut','jual'].includes(d.nav)){try{await loadData()}catch(er){flash(er.message,1)}}if(d.nav==='set'){try{S.kred=await api('kred_status',{})}catch(er){flash(er.message,1)}}render();return}
+  if(d.nav){S.view=d.nav;reset();if(['acc','log','lanjut','jual'].includes(d.nav)){try{await loadData()}catch(er){flash(er.message,1)}}if(d.nav==='set'){try{S.kred=await api('kred_status',{})}catch(er){flash(er.message,1)}}if(d.nav==='user'){S.tmpPw=null;S.rs=null;S.uf=ufBlank();try{S.users=(await api('user_list',{},false,true)).users}catch(er){flash(er.message,1)}}render();return}
   if(d.mode){S.mode=d.mode;S.msg=null;S.scanned=[];render();return}
   if(d.kr){S.f.kr=d.kr;S.f.sub='';S.scanned=S.scanned.filter(c=>BRG[c].kat!=='SPAREPART');S.msg=null;S.setuju=false;rerender();return}
   if(d.sub){S.f.sub=d.sub;document.querySelectorAll('[data-sub]').forEach(b=>b.classList.toggle('on',b.dataset.sub===d.sub));paint();return}
@@ -492,6 +518,7 @@ document.addEventListener('click',async e=>{
 });
 document.addEventListener('input',e=>{
   const t=e.target,d=t.dataset;
+  if(d.u){S.uf=S.uf||ufBlank();S.uf[d.u]=t.type==='checkbox'?t.checked:t.value;return}
   if(d.pelq){clearTimeout(PT);const q=t.value.trim(),k=d.pelq;PT=setTimeout(()=>cariPel(k,q),350);return}
   if(d.imei){const it=S.j.items.find(x=>x.id===d.imei);if(it){it.imei=t.value.trim();jSide()}return}
   if(d.j){S.j[d.j]=t.value;jSide();return}
@@ -514,6 +541,11 @@ document.addEventListener('paste',e=>{if(e.target.id==='sc'){e.preventDefault();
 
 /* ===== Login: email + kata sandi (akun dibuat admin sistem di Supabase) ===== */
 document.addEventListener('submit',async e=>{
+  if(e.target.id==='uf'){e.preventDefault();if(S.busy)return;const u=S.uf||ufBlank();S.busy=true;S.tmpPw=null;render();
+    try{const r=await api('user_simpan',{email:u.email,role:u.role,cabang:u.cabang,aktif:u.aktif,kelola:u.kelola},false,true);
+      if(r.sandi)S.tmpPw={email:u.email.trim().toLowerCase(),pw:r.sandi};
+      flash(r.baru?'Pengguna ditambahkan.':'Perubahan disimpan.');S.uf=ufBlank();S.users=(await api('user_list',{},false,true)).users}catch(er){flash(er.message,1)}
+    S.busy=false;render();return}
   if(e.target.id==='kf'){e.preventDefault();
     const d={};document.querySelectorAll('#kf [data-k]').forEach(i=>{if(i.value.trim())d[i.dataset.k]=i.value.trim()});
     if(!Object.keys(d).length){flash('Isi minimal satu kolom.',1);render();return}
