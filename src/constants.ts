@@ -32,9 +32,8 @@ export function distanceBetweenBranches(a: BranchName, b: BranchName): number {
 }
 
 export const SUPERADMIN_EMAILS = [
-  'tuankucing@gmail.com',
-  'ibrahim@mflash.id',
-  'prana.hadi@mflash.id',
+  'ibrahim.mflash@gmail.com',
+  'prana.hadi.ff@gmail.com',
 ];
 
 export const ROLE_LABELS: Record<UserRole, string> = {

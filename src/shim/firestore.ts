@@ -1,0 +1,150 @@
+// Pengganti 'firebase/firestore' yang menyimpan data di Supabase (tabel hub_docs).
+// Hanya fungsi yang dipakai aplikasi yang disediakan.
+import { supabase } from '../supabase';
+
+const SERVER_TS = '__serverTimestamp__';
+
+export type Firestore = { __db: true };
+export const getFirestore = (..._a: unknown[]): Firestore => ({ __db: true });
+
+export interface DocumentReference { kind: 'doc'; koleksi: string; id: string; path: string }
+export interface CollectionReference { kind: 'col'; koleksi: string; path: string }
+export interface Query { kind: 'query'; koleksi: string; max?: number }
+
+export function collection(_db: unknown, koleksi: string): CollectionReference {
+  return { kind: 'col', koleksi, path: koleksi };
+}
+export function doc(_db: unknown, koleksi: string, id?: string): DocumentReference {
+  const did = id ?? crypto.randomUUID().replace(/-/g, '');
+  return { kind: 'doc', koleksi, id: did, path: `${koleksi}/${did}` };
+}
+export function limit(n: number) { return { __limit: n }; }
+export function query(col: CollectionReference, ...mods: Array<{ __limit?: number }>): Query {
+  const m = mods.find((x) => x && x.__limit);
+  return { kind: 'query', koleksi: col.koleksi, max: m?.__limit };
+}
+export function serverTimestamp() { return SERVER_TS as unknown as Timestamp; }
+
+// Timestamp sederhana, cocok dengan pemakaian .toDate()
+export class Timestamp {
+  constructor(private iso: string) {}
+  toDate() { return new Date(this.iso); }
+  toMillis() { return new Date(this.iso).getTime(); }
+  get seconds() { return Math.floor(this.toMillis() / 1000); }
+  toJSON() { return this.iso; }
+  static now() { return new Timestamp(new Date().toISOString()); }
+}
+
+function siapkan(data: Record<string, unknown>) {
+  const now = new Date().toISOString();
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(data)) {
+    if (v === SERVER_TS) out[k] = { __ts: now };
+    else if (v instanceof Timestamp) out[k] = { __ts: v.toDate().toISOString() };
+    else if (v instanceof Date) out[k] = { __ts: v.toISOString() };
+    else if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
+function bangun(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(bangun);
+  if (v && typeof v === 'object') {
+    const o = v as Record<string, unknown>;
+    if (typeof o.__ts === 'string' && Object.keys(o).length === 1) return new Timestamp(o.__ts);
+    const r: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(o)) r[k] = bangun(x);
+    return r;
+  }
+  return v;
+}
+
+class DocSnap {
+  constructor(public id: string, private raw: Record<string, unknown> | null, public ref: DocumentReference) {}
+  exists() { return this.raw !== null; }
+  data(): any { return this.raw ? bangun(this.raw) : undefined; }
+}
+class QuerySnap {
+  constructor(public docs: DocSnap[]) {}
+  get size() { return this.docs.length; }
+  get empty() { return this.docs.length === 0; }
+  forEach(fn: (d: DocSnap) => void) { this.docs.forEach(fn); }
+}
+
+function gagal(error: { message: string } | null, op: string, path: string) {
+  if (error) throw new Error(`${op} ${path}: ${error.message}`);
+}
+
+export async function getDoc(ref: DocumentReference) {
+  const { data, error } = await supabase.from('hub_docs').select('data').eq('koleksi', ref.koleksi).eq('id', ref.id).maybeSingle();
+  gagal(error, 'get', ref.path);
+  return new DocSnap(ref.id, (data?.data as Record<string, unknown>) ?? null, ref);
+}
+export const getDocFromServer = getDoc;
+
+export async function getDocs(q: Query | CollectionReference) {
+  let r = supabase.from('hub_docs').select('id,data').eq('koleksi', q.koleksi).order('diubah', { ascending: false });
+  if ('max' in q && q.max) r = r.limit(q.max);
+  const { data, error } = await r;
+  gagal(error, 'list', q.koleksi);
+  return new QuerySnap((data ?? []).map((d) => new DocSnap(d.id, d.data as Record<string, unknown>, doc(null, q.koleksi, d.id))));
+}
+
+export async function setDoc(ref: DocumentReference, data: Record<string, unknown>, opts?: { merge?: boolean }) {
+  if (opts?.merge) {
+    const ada = await getDoc(ref);
+    if (ada.exists()) return updateDoc(ref, data);
+  }
+  const { error } = await supabase.from('hub_docs').upsert({ koleksi: ref.koleksi, id: ref.id, data: siapkan(data) });
+  gagal(error, 'set', ref.path);
+}
+export async function addDoc(col: CollectionReference, data: Record<string, unknown>) {
+  const ref = doc(null, col.koleksi);
+  await setDoc(ref, data);
+  return ref;
+}
+export async function updateDoc(ref: DocumentReference, data: Record<string, unknown>) {
+  const { error } = await supabase.rpc('hub_update', { p_koleksi: ref.koleksi, p_id: ref.id, p_patch: siapkan(data) });
+  gagal(error, 'update', ref.path);
+}
+export async function deleteDoc(_ref: DocumentReference) {
+  throw new Error('Menghapus data tidak diizinkan dari aplikasi');
+}
+
+export function writeBatch(_db: unknown) {
+  const ops: Array<() => Promise<void>> = [];
+  return {
+    set(ref: DocumentReference, data: Record<string, unknown>, opts?: { merge?: boolean }) { ops.push(() => setDoc(ref, data, opts)); return this; },
+    update(ref: DocumentReference, data: Record<string, unknown>) { ops.push(() => updateDoc(ref, data)); return this; },
+    async commit() { for (const op of ops) await op(); },
+  };
+}
+
+// Data langsung (realtime): ambil awal, lalu ambil ulang setiap ada perubahan pada koleksi itu.
+let nomor = 0;
+export function onSnapshot(target: DocumentReference, next: (snap: DocSnap) => void, onError?: (e: unknown) => void): () => void;
+export function onSnapshot(target: Query | CollectionReference, next: (snap: QuerySnap) => void, onError?: (e: unknown) => void): () => void;
+export function onSnapshot(
+  target: Query | CollectionReference | DocumentReference,
+  next: (snap: any) => void,
+  onError?: (e: unknown) => void,
+) {
+  let hidup = true;
+  let jeda: ReturnType<typeof setTimeout> | null = null;
+  const muat = async () => {
+    try {
+      const snap = target.kind === 'doc' ? await getDoc(target) : await getDocs(target);
+      if (hidup) next(snap);
+    } catch (e) { if (hidup) onError?.(e); }
+  };
+  muat();
+  const ch = supabase
+    .channel(`hub-${target.koleksi}-${++nomor}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'hub_docs', filter: `koleksi=eq.${target.koleksi}` }, () => {
+      if (jeda) clearTimeout(jeda);
+      jeda = setTimeout(muat, 250);
+    })
+    .subscribe();
+  // cadangan bila realtime terputus
+  const tiap = setInterval(muat, 30000);
+  return () => { hidup = false; clearInterval(tiap); if (jeda) clearTimeout(jeda); supabase.removeChannel(ch); };
+}

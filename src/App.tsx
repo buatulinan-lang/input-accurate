@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { onAuthStateChanged, signInWithEmailAndPassword, signOut, type User } from 'firebase/auth';
 import {
   collection,
   doc,
@@ -29,7 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import { daysRemaining, formatRp, ROLE_LABELS, SUPERADMIN_EMAILS } from './constants';
-import { auth, db, googleProvider, handleFirestoreError, OperationType } from './firebase';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { CatalogRequestView } from './modules/CatalogRequestView';
 import { GoodsReceiptView } from './modules/GoodsReceiptView';
 import { NotificationsView } from './modules/NotificationsView';
@@ -90,6 +90,8 @@ export function App() {
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
   const [accurateSecrets, setAccurateSecrets] = useState<AccurateSecretRecord[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
 
   // 1. Auth readiness gate & profile bootstrap
   useEffect(() => {
@@ -107,18 +109,18 @@ export function App() {
       const userRef = doc(db, 'users', u.uid);
 
       try {
-        const snap = await getDoc(userRef);
+        let snap = await getDoc(userRef);
         if (snap.exists()) {
+          // sinkronkan peran & cabang dari daftar pengguna di server setiap login
+          await setDoc(userRef, { updatedAt: serverTimestamp() }, { merge: true });
+          snap = await getDoc(userRef);
           const data = snap.data() as UserProfile;
           setProfile(data);
-          if (data.role === 'SUPERADMIN') {
-            seedInitialOperationsData(u.uid, data.displayName).catch(() => {});
-          }
         } else {
           const displayName =
-            email === 'ibrahim@mflash.id'
+            email === 'ibrahim.mflash@gmail.com'
               ? 'Ibrahim'
-              : email === 'prana.hadi@mflash.id'
+              : email === 'prana.hadi.ff@gmail.com'
               ? 'Prana Hadi'
               : (u.displayName || email.split('@')[0] || 'Staf MFlash').slice(0, 80);
           const initialRole: UserRole = isBootSuperadmin ? 'SUPERADMIN' : 'CREW_STORE';
@@ -142,10 +144,8 @@ export function App() {
             active: true,
             updatedAt: serverTimestamp(),
           });
-          setProfile(newProfile);
-          if (initialRole === 'SUPERADMIN') {
-            seedInitialOperationsData(u.uid, displayName).catch(() => {});
-          }
+          const baru = await getDoc(userRef);
+          setProfile((baru.data() as UserProfile) ?? newProfile);
         }
       } catch (err) {
         handleFirestoreError(err, OperationType.GET, `users/${u.uid}`);
@@ -433,13 +433,14 @@ export function App() {
     return groups.filter((g) => has(g.allowedRoles));
   }, [profile?.role, rolePreview, effectiveRole, counts]);
 
-  async function handleGoogleLogin() {
+  async function handleLogin(e: React.FormEvent) {
+    e.preventDefault();
     setLoginBusy(true);
     setLoginError(null);
     try {
-      await signInWithPopup(auth, googleProvider);
+      await signInWithEmailAndPassword(auth, loginEmail, loginPassword);
     } catch (err) {
-      setLoginError(err instanceof Error ? err.message : 'Gagal masuk dengan Google.');
+      setLoginError(err instanceof Error ? err.message : 'Gagal masuk.');
     } finally {
       setLoginBusy(false);
     }
@@ -482,7 +483,7 @@ export function App() {
 
           <div className="space-y-2 text-sm text-slate-600 leading-relaxed">
             <p>
-              Masuk dengan akun Google untuk mengakses modul Purchasing, Crew Store, Teknisi, Store Leader, atau Superadmin.
+              Masuk dengan email dan kata sandi yang diberikan pengelola. Email dipakai sebagai tanda tangan di log aktivitas.
             </p>
             <p className="text-xs text-slate-500">
               Superadmin terdaftar: <strong className="text-slate-800">Ibrahim</strong> &amp;{' '}
@@ -496,14 +497,33 @@ export function App() {
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={handleGoogleLogin}
-            disabled={loginBusy}
-            className="w-full h-11 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 disabled:opacity-50 transition-colors"
-          >
-            {loginBusy ? 'Menghubungkan ke Google…' : 'Masuk dengan Akun Google'}
-          </button>
+          <form onSubmit={handleLogin} className="space-y-3">
+            <input
+              type="email"
+              required
+              autoComplete="username"
+              placeholder="nama@email.com"
+              value={loginEmail}
+              onChange={(e) => setLoginEmail(e.target.value)}
+              className="w-full h-11 rounded-xl border border-slate-300 px-3 text-sm"
+            />
+            <input
+              type="password"
+              required
+              autoComplete="current-password"
+              placeholder="Kata sandi"
+              value={loginPassword}
+              onChange={(e) => setLoginPassword(e.target.value)}
+              className="w-full h-11 rounded-xl border border-slate-300 px-3 text-sm"
+            />
+            <button
+              type="submit"
+              disabled={loginBusy}
+              className="w-full h-11 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800 disabled:opacity-50 transition-colors"
+            >
+              {loginBusy ? 'Memeriksa…' : 'Masuk'}
+            </button>
+          </form>
         </div>
       </div>
     );
