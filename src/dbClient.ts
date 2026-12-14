@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -114,6 +115,11 @@ export async function patchRecord(
   };
   delete cleanPatch.id;
   await updateDoc(doc(db, col, id), cleanPatch);
+  emitDbChange(col);
+}
+
+export async function deleteRecord(col: CollectionName, id: string): Promise<void> {
+  await deleteDoc(doc(db, col, id));
   emitDbChange(col);
 }
 

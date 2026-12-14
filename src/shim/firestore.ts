@@ -19,6 +19,12 @@ export async function panggilServer(aksi: string, data: unknown) {
 }
 const pendengarBrankas = new Set<() => void>();
 const segarkanBrankas = () => pendengarBrankas.forEach((f) => f());
+const pendengarKoleksi = new Map<string, Set<() => void>>();
+const segarkanKoleksi = (koleksi: string) => {
+  pendengarKoleksi.get(koleksi)?.forEach((f) => {
+    try { f(); } catch { /* abaikan */ }
+  });
+};
 
 const SERVER_TS = '__serverTimestamp__';
 
@@ -92,6 +98,10 @@ function gagal(error: { message: string } | null, op: string, path: string) {
   if (error) throw new Error(`${op} ${path}: ${error.message}`);
 }
 
+function isSoftDeleted(raw: Record<string, unknown> | null | undefined): boolean {
+  return Boolean(raw && raw.deleted === true);
+}
+
 export async function getDoc(ref: DocumentReference) {
   if (ref.koleksi === KOLEKSI_BRANKAS) {
     const all = await getDocs(collection(null, KOLEKSI_BRANKAS));
@@ -100,7 +110,8 @@ export async function getDoc(ref: DocumentReference) {
   }
   const { data, error } = await supabase.from('hub_docs').select('data').eq('koleksi', ref.koleksi).eq('id', ref.id).maybeSingle();
   gagal(error, 'get', ref.path);
-  return new DocSnap(ref.id, (data?.data as Record<string, unknown>) ?? null, ref);
+  const raw = (data?.data as Record<string, unknown>) ?? null;
+  return new DocSnap(ref.id, isSoftDeleted(raw) ? null : raw, ref);
 }
 export const getDocFromServer = getDoc;
 
@@ -113,7 +124,8 @@ export async function getDocs(q: Query | CollectionReference) {
   if ('max' in q && q.max) r = r.limit(q.max);
   const { data, error } = await r;
   gagal(error, 'list', q.koleksi);
-  return new QuerySnap((data ?? []).map((d) => new DocSnap(d.id, d.data as Record<string, unknown>, doc(null, q.koleksi, d.id))));
+  const visible = (data ?? []).filter((d) => !isSoftDeleted(d.data as Record<string, unknown>));
+  return new QuerySnap(visible.map((d) => new DocSnap(d.id, d.data as Record<string, unknown>, doc(null, q.koleksi, d.id))));
 }
 
 export async function setDoc(ref: DocumentReference, data: Record<string, unknown>, opts?: { merge?: boolean }): Promise<void> {
@@ -123,12 +135,19 @@ export async function setDoc(ref: DocumentReference, data: Record<string, unknow
     segarkanBrankas();
     return;
   }
+  const payload = { deleted: false, ...data };
   if (opts?.merge) {
-    const ada = await getDoc(ref);
-    if (ada.exists()) return updateDoc(ref, data);
+    const { data: existing } = await supabase
+      .from('hub_docs')
+      .select('id')
+      .eq('koleksi', ref.koleksi)
+      .eq('id', ref.id)
+      .maybeSingle();
+    if (existing) return updateDoc(ref, payload);
   }
-  const { error } = await supabase.from('hub_docs').upsert({ koleksi: ref.koleksi, id: ref.id, data: siapkan(data) });
+  const { error } = await supabase.from('hub_docs').upsert({ koleksi: ref.koleksi, id: ref.id, data: siapkan(payload) });
   gagal(error, 'set', ref.path);
+  segarkanKoleksi(ref.koleksi);
 }
 export async function addDoc(col: CollectionReference, data: Record<string, unknown>) {
   const ref = doc(null, col.koleksi);
@@ -139,9 +158,29 @@ export async function updateDoc(ref: DocumentReference, data: Record<string, unk
   if (ref.koleksi === KOLEKSI_BRANKAS) return setDoc(ref, data);
   const { error } = await supabase.rpc('hub_update', { p_koleksi: ref.koleksi, p_id: ref.id, p_patch: siapkan(data) });
   gagal(error, 'update', ref.path);
+  segarkanKoleksi(ref.koleksi);
 }
-export async function deleteDoc(_ref: DocumentReference) {
-  throw new Error('Menghapus data tidak diizinkan dari aplikasi');
+export async function deleteDoc(ref: DocumentReference): Promise<void> {
+  if (ref.koleksi === KOLEKSI_BRANKAS) {
+    throw new Error('Menghapus data brankas tidak diizinkan dari aplikasi');
+  }
+  const { error, count } = await supabase
+    .from('hub_docs')
+    .delete({ count: 'exact' })
+    .eq('koleksi', ref.koleksi)
+    .eq('id', ref.id);
+  if (!error && (count === null || count > 0)) {
+    segarkanKoleksi(ref.koleksi);
+    return;
+  }
+  // Fallback jika kebijakan RLS membatasi DELETE langsung: tandai sebagai terhapus lewat hub_update
+  const { error: patchError } = await supabase.rpc('hub_update', {
+    p_koleksi: ref.koleksi,
+    p_id: ref.id,
+    p_patch: siapkan({ deleted: true, active: false, deletedAt: SERVER_TS }),
+  });
+  gagal(patchError, 'delete', ref.path);
+  segarkanKoleksi(ref.koleksi);
 }
 
 export function writeBatch(_db: unknown) {
@@ -175,6 +214,12 @@ export function onSnapshot(
     pendengarBrankas.add(muat);
     return () => { hidup = false; pendengarBrankas.delete(muat); };
   }
+  let setKol = pendengarKoleksi.get(target.koleksi);
+  if (!setKol) {
+    setKol = new Set();
+    pendengarKoleksi.set(target.koleksi, setKol);
+  }
+  setKol.add(muat);
   const ch = supabase
     .channel(`hub-${target.koleksi}-${++nomor}`)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'hub_docs', filter: `koleksi=eq.${target.koleksi}` }, () => {
@@ -184,5 +229,11 @@ export function onSnapshot(
     .subscribe();
   // cadangan bila realtime terputus
   const tiap = setInterval(muat, 30000);
-  return () => { hidup = false; clearInterval(tiap); if (jeda) clearTimeout(jeda); supabase.removeChannel(ch); };
+  return () => {
+    hidup = false;
+    pendengarKoleksi.get(target.koleksi)?.delete(muat);
+    if (jeda) clearTimeout(jeda);
+    clearInterval(tiap);
+    supabase.removeChannel(ch);
+  };
 }

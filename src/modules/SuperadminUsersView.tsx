@@ -6,12 +6,13 @@ import {
   Download,
   FileSpreadsheet,
   ShieldCheck,
+  Trash2,
   Upload,
   UserPlus,
   X,
 } from 'lucide-react';
 import { BRANCHES, makeDocId, ROLE_LABELS } from '../constants';
-import { formatDbError, patchRecord, upsertBatch, upsertRecord } from '../dbClient';
+import { deleteRecord, formatDbError, patchRecord, upsertBatch, upsertRecord } from '../dbClient';
 import type { BranchName, StaffDirectoryEntry, UserProfile, UserRole } from '../types';
 
 interface Props {
@@ -85,6 +86,7 @@ export const SuperadminUsersView: React.FC<Props> = ({
   const [newRole, setNewRole] = useState<UserRole>('CREW_STORE');
   const [newBranch, setNewBranch] = useState<string>('Pejaten');
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ ok?: boolean; text: string } | null>(null);
 
   // Excel import state
@@ -150,6 +152,68 @@ export const SuperadminUsersView: React.FC<Props> = ({
       });
     } catch (err) {
       setFeedback({ text: formatDbError(err, 'Gagal menambahkan staf baru.') });
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  async function handleDeleteAccount(account: UserProfile) {
+    if (account.uid === currentUser.uid) {
+      setFeedback({ text: 'Akun yang sedang Anda gunakan tidak dapat dihapus.' });
+      return;
+    }
+    setSavingId(`del-user-${account.uid}`);
+    setFeedback(null);
+    try {
+      await deleteRecord('users', account.uid);
+      // Hapus juga profil staf terkait jika ada di direktori
+      try {
+        await deleteRecord('staffProfiles', account.uid);
+      } catch {
+        // Abaikan bila entri staffProfiles tidak ada
+      }
+      setConfirmDeleteKey(null);
+      setFeedback({
+        ok: true,
+        text: `Akun ${account.displayName} (${account.email}) berhasil dihapus.`,
+      });
+    } catch (err) {
+      setFeedback({ text: formatDbError(err, 'Gagal menghapus akun pengguna.') });
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  async function handleDeleteStaff(staff: StaffDirectoryEntry) {
+    if (staff.id === currentUser.uid) {
+      setFeedback({ text: 'Akun yang sedang Anda gunakan tidak dapat dihapus.' });
+      return;
+    }
+    setSavingId(`del-staff-${staff.id}`);
+    setFeedback(null);
+    try {
+      await deleteRecord('staffProfiles', staff.id);
+      // Jika staf juga memiliki akun login dengan ID atau email yang sama, hapus dari daftar akun
+      const matchedUser = usersList.find(
+        (u) =>
+          u.uid !== currentUser.uid &&
+          (u.uid === staff.id ||
+            (staff.email && u.email.toLowerCase() === staff.email.toLowerCase()))
+      );
+      if (matchedUser) {
+        try {
+          await deleteRecord('users', matchedUser.uid);
+        } catch {
+          // Abaikan jika tidak ada dokumen users
+        }
+      }
+      setConfirmDeleteKey(null);
+      setFeedback({
+        ok: true,
+        text: `Staf ${staff.displayName} berhasil dihapus dari direktori operasional.`,
+      });
+    } catch (err) {
+      setFeedback({ text: formatDbError(err, 'Gagal menghapus data staf.') });
     } finally {
       setSavingId(null);
     }
@@ -404,63 +468,103 @@ export const SuperadminUsersView: React.FC<Props> = ({
                 <th className="py-3 px-4">Peran</th>
                 <th className="py-3 px-4">Cabang</th>
                 <th className="py-3 px-4">Status</th>
+                <th className="py-3 px-4 text-right">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200/80">
-              {usersList.map((u) => (
-                <tr key={u.uid}>
-                  <td className="py-3 px-4">
-                    <div className="font-semibold text-slate-900">{u.displayName}</div>
-                    <div className="text-xs font-mono text-slate-500">{u.email}</div>
-                  </td>
-                  <td className="py-3 px-4">
-                    <select
-                      aria-label={`Peran ${u.displayName}`}
-                      value={u.role}
-                      disabled={savingId === u.uid}
-                      onChange={(e) =>
-                        updateAccountRole(u, e.target.value as UserRole, u.branch, u.active)
-                      }
-                      className="h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-medium"
-                    >
-                      {ALL_ROLES.map((r) => (
-                        <option key={r} value={r}>
-                          {ROLE_LABELS[r]}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="py-3 px-4">
-                    <select
-                      aria-label={`Cabang ${u.displayName}`}
-                      value={u.branch}
-                      disabled={savingId === u.uid}
-                      onChange={(e) =>
-                        updateAccountRole(u, u.role, e.target.value as BranchName, u.active)
-                      }
-                      className="h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-medium"
-                    >
-                      {BRANCHES.map((b) => (
-                        <option key={b} value={b}>
-                          {b}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="py-3 px-4">
-                    <button
-                      type="button"
-                      disabled={savingId === u.uid || u.uid === currentUser.uid}
-                      onClick={() => updateAccountRole(u, u.role, u.branch, !u.active)}
-                      className={`text-xs font-semibold ${
-                        u.active ? 'text-emerald-700' : 'text-red-700'
-                      } disabled:opacity-50`}
-                    >
-                      {u.active ? 'Aktif (Klik Nonaktifkan)' : 'Nonaktif (Klik Aktifkan)'}
-                    </button>
-                  </td>
-                </tr>
-              ))}
+              {usersList.map((u) => {
+                const delKey = `user-${u.uid}`;
+                const isSelf = u.uid === currentUser.uid;
+                const isDeleting = savingId === `del-user-${u.uid}`;
+                return (
+                  <tr key={u.uid}>
+                    <td className="py-3 px-4">
+                      <div className="font-semibold text-slate-900">{u.displayName}</div>
+                      <div className="text-xs font-mono text-slate-500">{u.email}</div>
+                    </td>
+                    <td className="py-3 px-4">
+                      <select
+                        aria-label={`Peran ${u.displayName}`}
+                        value={u.role}
+                        disabled={savingId === u.uid || isDeleting}
+                        onChange={(e) =>
+                          updateAccountRole(u, e.target.value as UserRole, u.branch, u.active)
+                        }
+                        className="h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-medium"
+                      >
+                        {ALL_ROLES.map((r) => (
+                          <option key={r} value={r}>
+                            {ROLE_LABELS[r]}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="py-3 px-4">
+                      <select
+                        aria-label={`Cabang ${u.displayName}`}
+                        value={u.branch}
+                        disabled={savingId === u.uid || isDeleting}
+                        onChange={(e) =>
+                          updateAccountRole(u, u.role, e.target.value as BranchName, u.active)
+                        }
+                        className="h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-medium"
+                      >
+                        {BRANCHES.map((b) => (
+                          <option key={b} value={b}>
+                            {b}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="py-3 px-4">
+                      <button
+                        type="button"
+                        disabled={savingId === u.uid || isSelf || isDeleting}
+                        onClick={() => updateAccountRole(u, u.role, u.branch, !u.active)}
+                        className={`text-xs font-semibold ${
+                          u.active ? 'text-emerald-700' : 'text-red-700'
+                        } disabled:opacity-50`}
+                      >
+                        {u.active ? 'Aktif (Klik Nonaktifkan)' : 'Nonaktif (Klik Aktifkan)'}
+                      </button>
+                    </td>
+                    <td className="py-3 px-4 text-right">
+                      {isSelf ? (
+                        <span className="text-xs text-slate-400">Akun aktif Anda</span>
+                      ) : confirmDeleteKey === delKey ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() => handleDeleteAccount(u)}
+                            className="h-8 px-2.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 disabled:opacity-50"
+                          >
+                            {isDeleting ? 'Menghapus…' : 'Ya, Hapus'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() => setConfirmDeleteKey(null)}
+                            className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isDeleting}
+                          onClick={() => setConfirmDeleteKey(delKey)}
+                          className="h-8 px-2.5 rounded-lg border border-red-200 bg-red-50 text-red-700 text-xs font-semibold hover:bg-red-100 inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Hapus
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -638,25 +742,63 @@ export const SuperadminUsersView: React.FC<Props> = ({
               Belum ada data staf di direktori. Tambahkan manual atau klik <strong>Impor Staff (Excel)</strong>.
             </div>
           ) : (
-            staffProfiles.map((s) => (
-              <div
-                key={s.id}
-                className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-sm"
-              >
-                <div>
-                  <span className="font-semibold text-slate-900">{s.displayName}</span>
-                  {s.email && (
-                    <span className="text-xs font-mono text-slate-500 ml-2">{s.email}</span>
-                  )}
-                  <span className="text-xs text-slate-500 ml-2">
-                    · {ROLE_LABELS[s.role] || s.role} · Cabang {s.branch}
-                  </span>
+            staffProfiles.map((s) => {
+              const delKey = `staff-${s.id}`;
+              const isSelf = s.id === currentUser.uid;
+              const isDeleting = savingId === `del-staff-${s.id}`;
+              return (
+                <div
+                  key={s.id}
+                  className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-sm"
+                >
+                  <div className="min-w-0">
+                    <span className="font-semibold text-slate-900">{s.displayName}</span>
+                    {s.email && (
+                      <span className="text-xs font-mono text-slate-500 ml-2">{s.email}</span>
+                    )}
+                    <span className="text-xs text-slate-500 ml-2">
+                      · {ROLE_LABELS[s.role] || s.role} · Cabang {s.branch}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <span className={`text-xs font-medium ${s.active ? 'text-emerald-700' : 'text-red-700'}`}>
+                      {s.active ? 'Aktif' : 'Nonaktif'}
+                    </span>
+                    {!isSelf &&
+                      (confirmDeleteKey === delKey ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() => handleDeleteStaff(s)}
+                            className="h-7 px-2.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 disabled:opacity-50"
+                          >
+                            {isDeleting ? 'Menghapus…' : 'Ya, Hapus'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() => setConfirmDeleteKey(null)}
+                            className="h-7 px-2.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isDeleting}
+                          onClick={() => setConfirmDeleteKey(delKey)}
+                          className="h-7 px-2.5 rounded-lg border border-red-200 bg-red-50 text-red-700 text-xs font-semibold hover:bg-red-100 inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Hapus
+                        </button>
+                      ))}
+                  </div>
                 </div>
-                <span className={`text-xs font-medium ${s.active ? 'text-emerald-700' : 'text-red-700'}`}>
-                  {s.active ? 'Aktif' : 'Nonaktif'}
-                </span>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </div>
