@@ -76,6 +76,10 @@ export function App() {
   const [fbUser, setFbUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [rolePreview, setRolePreview] = useState<'ALL' | UserRole>('ALL');
+  const isLivePagesDomain =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'input-accurate.pages.dev' ||
+      window.location.hostname.endsWith('.input-accurate.pages.dev'));
   const [previewSource, setPreviewSource] = useState<'LOCAL' | 'LIVE_WEB'>('LOCAL');
   const [liveFrameKey, setLiveFrameKey] = useState(0);
   const [activeNav, setActiveNav] = useState<NavKey>('overview');
@@ -720,33 +724,35 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            <div className="inline-flex items-center rounded-lg border border-slate-300 bg-slate-50 p-0.5">
-              <button
-                type="button"
-                onClick={() => setPreviewSource('LOCAL')}
-                className={`h-7 px-2.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
-                  previewSource === 'LOCAL'
-                    ? 'bg-slate-900 text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Preview Terbaru
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreviewSource('LIVE_WEB')}
-                className={`h-7 px-2.5 rounded-md text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
-                  previewSource === 'LIVE_WEB'
-                    ? 'bg-slate-900 text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Globe className="w-3.5 h-3.5 shrink-0" />
-                <span>input-accurate.pages.dev</span>
-              </button>
-            </div>
+            {!isLivePagesDomain && (
+              <div className="inline-flex items-center rounded-lg border border-slate-300 bg-slate-50 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setPreviewSource('LOCAL')}
+                  className={`h-7 px-2.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                    previewSource === 'LOCAL'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Preview Terbaru
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewSource('LIVE_WEB')}
+                  className={`h-7 px-2.5 rounded-md text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
+                    previewSource === 'LIVE_WEB'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Globe className="w-3.5 h-3.5 shrink-0" />
+                  <span>input-accurate.pages.dev</span>
+                </button>
+              </div>
+            )}
 
-            {profile.role === 'SUPERADMIN' && previewSource === 'LOCAL' && (
+            {profile.role === 'SUPERADMIN' && (isLivePagesDomain || previewSource === 'LOCAL') && (
               <select
                 aria-label="Filter tampilan peran Superadmin"
                 value={rolePreview}
@@ -777,7 +783,7 @@ export function App() {
           </div>
         </header>
 
-        {previewSource === 'LIVE_WEB' ? (
+        {!isLivePagesDomain && previewSource === 'LIVE_WEB' ? (
           <div className="flex-1 flex flex-col min-h-0">
             <div className="bg-slate-50 border-b border-slate-200 px-4 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-xs text-slate-700 min-w-0">

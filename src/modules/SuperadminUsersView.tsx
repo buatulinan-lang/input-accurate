@@ -686,26 +686,27 @@ export const SuperadminUsersView: React.FC<Props> = ({
         )}
 
         {/* Manual Single Staff Add Form */}
-        <form onSubmit={addStaffRoster} className="grid grid-cols-1 sm:grid-cols-5 gap-3">
+        <form onSubmit={addStaffRoster} className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-12 gap-3">
           <input
             type="text"
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             placeholder="Nama staf / teknisi"
             required
-            className="h-9 px-3 rounded-lg border border-slate-300 text-sm"
+            className="h-10 min-w-0 px-3 rounded-lg border border-slate-300 bg-white text-sm xl:col-span-3"
           />
           <input
             type="email"
             value={newEmail}
             onChange={(e) => setNewEmail(e.target.value)}
             placeholder="Email (opsional)"
-            className="h-9 px-3 rounded-lg border border-slate-300 text-sm"
+            className="h-10 min-w-0 px-3 rounded-lg border border-slate-300 bg-white text-sm xl:col-span-3"
           />
           <select
+            aria-label="Peran staf baru"
             value={newRole}
             onChange={(e) => setNewRole(e.target.value as UserRole)}
-            className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-sm"
+            className="h-10 min-w-0 px-3 rounded-lg border border-slate-300 bg-white text-sm xl:col-span-2"
           >
             {ALL_ROLES.map((r) => (
               <option key={r} value={r}>
@@ -720,7 +721,7 @@ export const SuperadminUsersView: React.FC<Props> = ({
             onChange={(e) => setNewBranch(e.target.value)}
             placeholder="Nama cabang"
             required
-            className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-sm"
+            className="h-10 min-w-0 px-3 rounded-lg border border-slate-300 bg-white text-sm xl:col-span-2"
           />
           <datalist id="staff-branch-suggestions">
             {BRANCHES.map((b) => (
@@ -730,9 +731,10 @@ export const SuperadminUsersView: React.FC<Props> = ({
           <button
             type="submit"
             disabled={savingId === 'new-staff'}
-            className="h-9 px-4 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 inline-flex items-center justify-center gap-1.5"
+            className="h-10 px-4 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50 inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 sm:col-span-2 xl:col-span-2"
           >
-            <UserPlus className="w-3.5 h-3.5" /> Tambah Staf
+            <UserPlus className="w-3.5 h-3.5 shrink-0" />
+            <span>Tambah Staf</span>
           </button>
         </form>
 
