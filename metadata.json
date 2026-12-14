@@ -1,0 +1,8 @@
+{
+  "name": "Input Accurate MFlash",
+  "description": "Platform operasional multi-peran MFlash untuk Purchasing, Crew Store, Teknisi, Store Leader, dan Superadmin (Ibrahim & Prana Hadi) dengan AI pencarian stok cabang terdekat, approval terpadu, kalkulator service & scrap, dan push notifikasi manajerial.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

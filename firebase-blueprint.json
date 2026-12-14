@@ -1,0 +1,296 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated staff member profile with RBAC role and assigned branch.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["SUPERADMIN", "PURCHASING", "CREW_STORE", "TEKNISI", "STORE_LEADER"] },
+        "branch": { "type": "string", "enum": ["Pejaten", "Bekasi", "Depok", "Tangerang", "Bogor", "Bandung"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "branch", "active", "createdAt", "updatedAt"]
+    },
+    "StaffDirectoryEntry": {
+      "title": "StaffDirectoryEntry",
+      "description": "Non-PII operational staff directory entry for role and branch display.",
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["SUPERADMIN", "PURCHASING", "CREW_STORE", "TEKNISI", "STORE_LEADER"] },
+        "branch": { "type": "string", "enum": ["Pejaten", "Bekasi", "Depok", "Tangerang", "Bogor", "Bandung"] },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["displayName", "role", "branch", "active", "updatedAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Master item record with stock quantities across all MFlash branches.",
+      "type": "object",
+      "properties": {
+        "sku": { "type": "string", "minLength": 2, "maxLength": 40, "pattern": "^[A-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["SPAREPART", "AKSESORIS", "GADGET", "SCRAP"] },
+        "brand": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "unitCompat": { "type": "string", "maxLength": 80 },
+        "supplierName": { "type": "string", "maxLength": 100 },
+        "price": { "type": "number" },
+        "active": { "type": "boolean" },
+        "rackLocation": { "type": "string", "maxLength": 40 },
+        "stockByBranch": { "type": "object" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sku", "name", "category", "brand", "unitCompat", "supplierName", "price", "active", "rackLocation", "stockByBranch", "updatedByUid", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Approved vendor or supplier record for purchasing.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 2, "maxLength": 30 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "contactName": { "type": "string", "maxLength": 80 },
+        "category": { "type": "string", "maxLength": 60 },
+        "paymentTerms": { "type": "string", "maxLength": 40 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "name", "city", "contactName", "category", "paymentTerms", "active", "createdAt", "updatedAt"]
+    },
+    "CatalogRequest": {
+      "title": "CatalogRequest",
+      "description": "Request for new item, new supplier, activation toggle, or item rename awaiting Store Leader approval.",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["ITEM_NEW", "SUPPLIER_NEW", "ACTIVATE", "RENAME"] },
+        "itemName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "targetItemId": { "type": "string", "maxLength": 128 },
+        "newName": { "type": "string", "maxLength": 120 },
+        "sku": { "type": "string", "maxLength": 40 },
+        "category": { "type": "string", "maxLength": 40 },
+        "brand": { "type": "string", "maxLength": 40 },
+        "supplierName": { "type": "string", "maxLength": 100 },
+        "supplierCity": { "type": "string", "maxLength": 60 },
+        "contactName": { "type": "string", "maxLength": 80 },
+        "price": { "type": "number" },
+        "targetActive": { "type": "boolean" },
+        "reason": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "branch": { "type": "string", "enum": ["Pejaten", "Bekasi", "Depok", "Tangerang", "Bogor", "Bandung"] },
+        "status": { "type": "string", "enum": ["PENDING_SL", "APPROVED", "REJECTED"] },
+        "requestedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "requestedByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 80 },
+        "reviewNote": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["type", "itemName", "reason", "branch", "status", "requestedByUid", "requestedByName", "createdAt", "updatedAt"]
+    },
+    "PurchaseOrder": {
+      "title": "PurchaseOrder",
+      "description": "Purchase order to supplier or inter-branch stock transfer created by Purchasing.",
+      "type": "object",
+      "properties": {
+        "poNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "orderType": { "type": "string", "enum": ["PO_SUPPLIER", "TRANSFER_BRANCH"] },
+        "itemId": { "type": "string", "maxLength": 128 },
+        "sku": { "type": "string", "maxLength": 40 },
+        "itemName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "qty": { "type": "number" },
+        "unitPrice": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "targetBranch": { "type": "string", "enum": ["Pejaten", "Bekasi", "Depok", "Tangerang", "Bogor", "Bandung"] },
+        "sourceBranch": { "type": "string", "maxLength": 40 },
+        "supplierName": { "type": "string", "maxLength": 100 },
+        "aiSummary": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["PENDING_SL", "APPROVED_SL", "RECEIVED", "REJECTED"] },
+        "receiptNo": { "type": "string", "maxLength": 50 },
+        "invoiceNo": { "type": "string", "maxLength": 50 },
+        "receivedQty": { "type": "number" },
+        "receivedByName": { "type": "string", "maxLength": 80 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 80 },
+        "reviewNote": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["poNumber", "orderType", "itemName", "qty", "unitPrice", "totalAmount", "targetBranch", "status", "createdByUid", "createdByName", "createdAt", "updatedAt"]
+    },
+    "ServiceOrder": {
+      "title": "ServiceOrder",
+      "description": "Service delivery order (PP), technician pending unit tracking, and sales invoice (FP) approval.",
+      "type": "object",
+      "properties": {
+        "ppNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "fpNumber": { "type": "string", "maxLength": 40 },
+        "branch": { "type": "string", "enum": ["Pejaten", "Bekasi", "Depok", "Tangerang", "Bogor", "Bandung"] },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "customerPhone": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "unitBrand": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "unitModel": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "category": { "type": "string", "maxLength": 40 },
+        "damageType": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "technicianName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "adminName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "workStatus": { "type": "string", "enum": ["Belum dikerjakan", "Diagnosa", "Menunggu sparepart", "Sedang dikerjakan", "QC", "Selesai"] },
+        "dueDate": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "dpAmount": { "type": "number" },
+        "serviceFee": { "type": "number" },
+        "qcFee": { "type": "number" },
+        "partsTotal": { "type": "number" },
+        "bundlingTotal": { "type": "number" },
+        "benefitDiscount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "scannedSkus": { "type": "array" },
+        "accessories": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "techNotes": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["OPEN_PP", "PENDING_SL", "INVOICED", "REJECTED"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 80 },
+        "reviewNote": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ppNumber", "branch", "customerName", "customerPhone", "unitBrand", "unitModel", "category", "damageType", "technicianName", "adminName", "workStatus", "dueDate", "totalAmount", "status", "createdByUid", "createdByName", "createdAt", "updatedAt"]
+    },
+    "ScrapOrder": {
+      "title": "ScrapOrder",
+      "description": "Scrap valuation calculation and workflow from submission through SL approval to Sales Invoice.",
+      "type": "object",
+      "properties": {
+        "scrapNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "fpNumber": { "type": "string", "maxLength": 40 },
+        "branch": { "type": "string", "enum": ["Pejaten", "Bekasi", "Depok", "Tangerang", "Bogor", "Bandung"] },
+        "itemName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "grade": { "type": "string", "enum": ["Grade A - Fungsi Sebagian", "Grade B - Mati Total / Kanibal", "Grade C - Limbah PCB / Logam"] },
+        "qty": { "type": "number" },
+        "salvageValue": { "type": "number" },
+        "handlingCost": { "type": "number" },
+        "netValue": { "type": "number" },
+        "buyerName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["PENDING_SL", "APPROVED_SL", "IN_PROCESS", "INVOICED", "REJECTED"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 80 },
+        "reviewNote": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["scrapNumber", "branch", "itemName", "grade", "qty", "salvageValue", "handlingCost", "netValue", "buyerName", "status", "createdByUid", "createdByName", "createdAt", "updatedAt"]
+    },
+    "PushNotification": {
+      "title": "PushNotification",
+      "description": "Managerial broadcast notification sent to store teams with read receipts.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 600 },
+        "priority": { "type": "string", "enum": ["NORMAL", "IMPORTANT", "URGENT"] },
+        "targetBranch": { "type": "string", "maxLength": 40 },
+        "targetRole": { "type": "string", "maxLength": 40 },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "senderRole": { "type": "string", "maxLength": 30 },
+        "readByUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "message", "priority", "targetBranch", "targetRole", "senderUid", "senderName", "senderRole", "readByUids", "createdAt", "updatedAt"]
+    },
+    "SeedMeta": {
+      "title": "SeedMeta",
+      "description": "One-time operational seed sentinel.",
+      "type": "object",
+      "properties": {
+        "seededByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "seededAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["seededByUid", "seededAt"]
+    },
+    "AccurateSecret": {
+      "title": "AccurateSecret",
+      "description": "Superadmin-only sealed Accurate API credentials (1 general secret key and 19 branch API tokens).",
+      "type": "object",
+      "properties": {
+        "slotId": { "type": "string", "minLength": 2, "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["GENERAL_SECRET", "BRANCH_TOKEN"] },
+        "branchOrder": { "type": "number" },
+        "branchCode": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "branchName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "sealedValue": { "type": "string", "maxLength": 2048 },
+        "maskedHint": { "type": "string", "maxLength": 40 },
+        "fingerprint": { "type": "string", "maxLength": 80 },
+        "isConfigured": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slotId", "kind", "branchOrder", "branchCode", "branchName", "sealedValue", "maskedHint", "fingerprint", "isConfigured", "active", "updatedByUid", "updatedByName", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private staff accounts and RBAC roles."
+    },
+    "/staffProfiles/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffDirectoryEntry" },
+      "description": "Non-PII staff roster including Superadmins Ibrahim and Prana Hadi."
+    },
+    "/inventory/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Cross-branch inventory items and per-branch stock quantities."
+    },
+    "/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Approved suppliers."
+    },
+    "/catalogRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/CatalogRequest" },
+      "description": "Requests for new item, supplier, activation, and rename."
+    },
+    "/purchaseOrders/{poId}": {
+      "schema": { "$ref": "#/entities/PurchaseOrder" },
+      "description": "Purchase orders and inter-branch stock transfers."
+    },
+    "/serviceOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/ServiceOrder" },
+      "description": "Service delivery orders (PP), pending technician units, and sales invoices."
+    },
+    "/scrapOrders/{scrapId}": {
+      "schema": { "$ref": "#/entities/ScrapOrder" },
+      "description": "Scrap valuations and workflow to sales invoice."
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/PushNotification" },
+      "description": "Managerial push notifications to store teams."
+    },
+    "/meta/{docId}": {
+      "schema": { "$ref": "#/entities/SeedMeta" },
+      "description": "Application seed sentinel."
+    },
+    "/accurateSecrets/{docId}": {
+      "schema": { "$ref": "#/entities/AccurateSecret" },
+      "description": "Superadmin-only sealed general secret key and 19 branch Accurate API tokens."
+    }
+  }
+}
