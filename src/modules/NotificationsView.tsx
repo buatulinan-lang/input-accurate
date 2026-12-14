@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
-import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { Bell, CheckCheck, Send } from 'lucide-react';
 import { BRANCHES, formatDateTime, makeDocId } from '../constants';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { formatDbError, patchRecord, upsertRecord } from '../dbClient';
 import type { NotificationPriority, PushNotification, UserProfile } from '../types';
 
 interface Props {
@@ -40,7 +39,7 @@ export const NotificationsView: React.FC<Props> = ({
     setFeedback(null);
     const id = makeDocId('notif');
     try {
-      await setDoc(doc(db, 'notifications', id), {
+      await upsertRecord('notifications', id, {
         title: title.trim().slice(0, 120),
         message: message.trim().slice(0, 600),
         priority,
@@ -50,14 +49,12 @@ export const NotificationsView: React.FC<Props> = ({
         senderName: user.displayName,
         senderRole: user.role,
         readByUids: [user.uid],
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       });
       setTitle('');
       setMessage('');
       setFeedback(`Notifikasi berhasil dikirim ke ${targetRole} · ${targetBranch}.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `notifications/${id}`);
+      setFeedback(formatDbError(err, 'Gagal mengirim notifikasi.'));
     } finally {
       setSending(false);
     }
@@ -67,12 +64,11 @@ export const NotificationsView: React.FC<Props> = ({
     if (notif.readByUids.includes(user.uid)) return;
     const updated = [...notif.readByUids, user.uid].slice(0, 50);
     try {
-      await updateDoc(doc(db, 'notifications', notif.id), {
+      await patchRecord('notifications', notif.id, {
         readByUids: updated,
-        updatedAt: serverTimestamp(),
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `notifications/${notif.id}`);
+      setFeedback(formatDbError(err, 'Gagal menandai notifikasi terbaca.'));
     }
   }
 

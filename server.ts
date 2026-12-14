@@ -280,15 +280,9 @@ function sealSecretValue(raw: string): {
   return { sealedValue, maskedHint, fingerprint };
 }
 
-app.post('/api/accurate-config/seal', (req, res) => {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Autentikasi diperlukan untuk mengenkripsi kredensial.' });
-    return;
-  }
-  const token = authHeader.slice(7).trim();
-  if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) {
-    res.status(401).json({ error: 'Token sesi tidak valid.' });
+app.post('/api/accurate-config/seal', async (req, res) => {
+  if (!(await verifyBearerSession(req.headers.authorization))) {
+    res.status(401).json({ error: 'Autentikasi Supabase diperlukan untuk mengenkripsi kredensial.' });
     return;
   }
 
@@ -340,8 +334,461 @@ app.post('/api/accurate-config/seal', (req, res) => {
   });
 });
 
+function isAllowedSupabaseOrigin(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (!host.endsWith('.supabase.co')) return null;
+    if (parsed.username || parsed.password) return null;
+    if (parsed.port && parsed.port !== '443') return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+async function verifyBearerSession(authHeader: string | undefined): Promise<boolean> {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
+  const token = authHeader.slice(7).trim();
+  if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) {
+    return false;
+  }
+
+  const sbUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+  const sbKey = (process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '').trim();
+  if (sbUrl && sbKey) {
+    const origin = isAllowedSupabaseOrigin(sbUrl);
+    if (!origin) return false;
+    try {
+      const resp = await fetch(`${origin}/auth/v1/user`, {
+        method: 'GET',
+        headers: {
+          apikey: sbKey,
+          Authorization: `Bearer ${token}`,
+        },
+        signal: AbortSignal.timeout(8000),
+      });
+      return resp.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function unsealSecretValue(sealedValue: string): string {
+  if (typeof sealedValue !== 'string' || !sealedValue.startsWith('v1.')) {
+    throw new Error('Format kunci terenkripsi tidak valid.');
+  }
+  const parts = sealedValue.split('.');
+  if (parts.length !== 4) {
+    throw new Error('Struktur kunci terenkripsi tidak lengkap.');
+  }
+  const iv = Buffer.from(parts[1], 'base64url');
+  const authTag = Buffer.from(parts[2], 'base64url');
+  const ciphertext = Buffer.from(parts[3], 'base64url');
+  if (iv.length !== 12 || authTag.length !== 16 || ciphertext.length === 0) {
+    throw new Error('Metadata enkripsi tidak valid.');
+  }
+  try {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getVaultKey(), iv);
+    decipher.setAuthTag(authTag);
+    const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+    return decrypted.toString('utf8');
+  } catch {
+    throw new Error(
+      'Kunci tidak dapat didekripsi (server baru dimulai ulang tanpa ACCURATE_VAULT_KEY). Simpan ulang Secret Key & Token API atau atur ACCURATE_VAULT_KEY di Settings > Secrets.'
+    );
+  }
+}
+
+function isAllowedAccurateUrl(rawUrl: string): URL | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    // Strict allowlist: only official Accurate Online domains (*.accurate.id)
+    if (host !== 'accurate.id' && !host.endsWith('.accurate.id')) {
+      return null;
+    }
+    // Block embedded credentials or non-standard ports
+    if (parsed.username || parsed.password) return null;
+    if (parsed.port && parsed.port !== '443') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function buildAccurateHeaders(apiToken: string, secretKey: string): Record<string, string> {
+  const timestamp = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const signature = crypto
+    .createHmac('sha256', secretKey)
+    .update(timestamp, 'utf8')
+    .digest('base64');
+  return {
+    Authorization: `Bearer ${apiToken}`,
+    'X-Api-Timestamp': timestamp,
+    'X-Api-Signature': signature,
+    Accept: 'application/json',
+  };
+}
+
+async function fetchAccurateJson(
+  initialUrl: string,
+  apiToken: string,
+  secretKey: string,
+  method: 'GET' | 'POST' = 'GET'
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  let currentUrl = initialUrl;
+  for (let hop = 0; hop < 4; hop += 1) {
+    const validated = isAllowedAccurateUrl(currentUrl);
+    if (!validated) {
+      throw new Error('Host Accurate tidak valid atau di luar domain accurate.id.');
+    }
+
+    const response = await fetch(validated.toString(), {
+      method,
+      headers: buildAccurateHeaders(apiToken, secretKey),
+      redirect: 'manual',
+      signal: AbortSignal.timeout(15000),
+    });
+
+    if (
+      response.status === 301 ||
+      response.status === 302 ||
+      response.status === 307 ||
+      response.status === 308
+    ) {
+      const location = response.headers.get('location');
+      if (!location) {
+        throw new Error(`Accurate mengembalikan redirect ${response.status} tanpa tujuan.`);
+      }
+      const nextUrl = new URL(location, validated).toString();
+      if (!isAllowedAccurateUrl(nextUrl)) {
+        throw new Error('Tujuan redirect host Accurate tidak diizinkan.');
+      }
+      currentUrl = nextUrl;
+      continue;
+    }
+
+    const rawText = await response.text();
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = JSON.parse(rawText) as Record<string, unknown>;
+    } catch {
+      parsed = { rawText: rawText.slice(0, 200) };
+    }
+    return { status: response.status, body: parsed };
+  }
+  throw new Error('Terlalu banyak pengalihan (redirect) dari server Accurate.');
+}
+
+interface AccurateDbMeta {
+  dbId: string;
+  dbAlias: string;
+  dbHost: string;
+  appName: string;
+  userEmail: string;
+}
+
+function extractAccurateError(body: Record<string, unknown>, fallbackStatus: number): string {
+  const d = body.d;
+  if (Array.isArray(d) && d.length > 0) {
+    return d.map((x) => String(x)).join('; ').slice(0, 220);
+  }
+  if (typeof d === 'string' && d.trim()) {
+    return d.trim().slice(0, 220);
+  }
+  if (typeof body.error_description === 'string') {
+    return body.error_description.slice(0, 220);
+  }
+  if (typeof body.message === 'string') {
+    return body.message.slice(0, 220);
+  }
+  return `Accurate menolak koneksi (HTTP ${fallbackStatus}). Periksa Secret Key dan Token API.`;
+}
+
+async function resolveAccurateDatabase(
+  apiToken: string,
+  secretKey: string
+): Promise<AccurateDbMeta> {
+  const { status, body } = await fetchAccurateJson(
+    'https://account.accurate.id/api/api-token.do',
+    apiToken,
+    secretKey,
+    'POST'
+  );
+
+  if (status < 200 || status >= 300 || body.s === false) {
+    throw new Error(extractAccurateError(body, status));
+  }
+
+  const d = (body.d && typeof body.d === 'object' ? body.d : {}) as Record<string, unknown>;
+  const dbObj = (
+    d['data usaha'] && typeof d['data usaha'] === 'object'
+      ? d['data usaha']
+      : d.database && typeof d.database === 'object'
+      ? d.database
+      : d
+  ) as Record<string, unknown>;
+
+  const dbId = dbObj.id != null ? String(dbObj.id).slice(0, 40) : '';
+  const dbAlias =
+    typeof dbObj.alias === 'string' && dbObj.alias.trim()
+      ? dbObj.alias.trim().slice(0, 80)
+      : typeof dbObj.name === 'string' && dbObj.name.trim()
+      ? dbObj.name.trim().slice(0, 80)
+      : '';
+  const dbHost =
+    typeof dbObj.host === 'string' && dbObj.host.trim() ? dbObj.host.trim().slice(0, 160) : '';
+
+  if (!dbAlias || !dbHost) {
+    throw new Error('Respons Accurate tidak memuat nama database (alias) atau alamat host.');
+  }
+
+  const appObj = (d.application && typeof d.application === 'object' ? d.application : {}) as Record<
+    string,
+    unknown
+  >;
+  const userObj = (d.user && typeof d.user === 'object' ? d.user : {}) as Record<string, unknown>;
+
+  return {
+    dbId,
+    dbAlias,
+    dbHost,
+    appName: typeof appObj.name === 'string' ? appObj.name.slice(0, 80) : '',
+    userEmail: typeof userObj.email === 'string' ? userObj.email.slice(0, 120) : '',
+  };
+}
+
+app.post('/api/accurate-config/test-connection', async (req, res) => {
+  if (!(await verifyBearerSession(req.headers.authorization))) {
+    res.status(401).json({ error: 'Autentikasi diperlukan untuk menguji koneksi Accurate.' });
+    return;
+  }
+
+  const { generalSealedValue, branches } = req.body as {
+    generalSealedValue?: unknown;
+    branches?: Array<{ slotId?: unknown; branchSealedValue?: unknown }>;
+  };
+
+  if (typeof generalSealedValue !== 'string' || !generalSealedValue) {
+    res.status(400).json({ error: 'General Secret Key belum tersimpan.' });
+    return;
+  }
+  if (!Array.isArray(branches) || branches.length === 0 || branches.length > 19) {
+    res.status(400).json({ error: 'Pilih 1 hingga 19 cabang untuk diuji koneksinya.' });
+    return;
+  }
+
+  let secretKey = '';
+  try {
+    secretKey = unsealSecretValue(generalSealedValue);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Gagal mendekripsi General Secret Key.',
+    });
+    return;
+  }
+
+  const results: Array<{
+    slotId: string;
+    ok: boolean;
+    dbId: string;
+    dbAlias: string;
+    dbHost: string;
+    message: string;
+    testedAtIso: string;
+  }> = [];
+
+  for (const b of branches) {
+    const slotId = typeof b?.slotId === 'string' ? b.slotId : '';
+    const branchSealedValue = typeof b?.branchSealedValue === 'string' ? b.branchSealedValue : '';
+    const testedAtIso = new Date().toISOString();
+
+    if (!/^[a-zA-Z0-9_-]{2,40}$/.test(slotId) || !branchSealedValue) {
+      results.push({
+        slotId: slotId || 'unknown',
+        ok: false,
+        dbId: '',
+        dbAlias: '',
+        dbHost: '',
+        message: 'Token API cabang belum tersimpan.',
+        testedAtIso,
+      });
+      continue;
+    }
+
+    try {
+      const apiToken = unsealSecretValue(branchSealedValue);
+      const meta = await resolveAccurateDatabase(apiToken, secretKey);
+      results.push({
+        slotId,
+        ok: true,
+        dbId: meta.dbId,
+        dbAlias: meta.dbAlias,
+        dbHost: meta.dbHost,
+        message: `Terhubung ke database Accurate: ${meta.dbAlias}`,
+        testedAtIso,
+      });
+    } catch (err) {
+      results.push({
+        slotId,
+        ok: false,
+        dbId: '',
+        dbAlias: '',
+        dbHost: '',
+        message: err instanceof Error ? err.message.slice(0, 220) : 'Gagal terhubung ke Accurate.',
+        testedAtIso,
+      });
+    }
+  }
+
+  res.json({ results });
+});
+
+app.post('/api/accurate-config/sync-data', async (req, res) => {
+  if (!(await verifyBearerSession(req.headers.authorization))) {
+    res.status(401).json({ error: 'Autentikasi diperlukan untuk sinkronisasi Accurate.' });
+    return;
+  }
+
+  const { generalSealedValue, slotId, branchSealedValue } = req.body as {
+    generalSealedValue?: unknown;
+    slotId?: unknown;
+    branchSealedValue?: unknown;
+  };
+
+  if (
+    typeof generalSealedValue !== 'string' ||
+    typeof slotId !== 'string' ||
+    !/^[a-zA-Z0-9_-]{2,40}$/.test(slotId) ||
+    typeof branchSealedValue !== 'string'
+  ) {
+    res.status(400).json({ error: 'Parameter sinkronisasi cabang tidak lengkap.' });
+    return;
+  }
+
+  let secretKey = '';
+  let apiToken = '';
+  try {
+    secretKey = unsealSecretValue(generalSealedValue);
+    apiToken = unsealSecretValue(branchSealedValue);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Gagal mendekripsi kredensial Accurate.',
+    });
+    return;
+  }
+
+  try {
+    const dbMeta = await resolveAccurateDatabase(apiToken, secretKey);
+    const validatedHost = isAllowedAccurateUrl(dbMeta.dbHost);
+    if (!validatedHost) {
+      res.status(400).json({ error: 'Host database Accurate tidak diizinkan.' });
+      return;
+    }
+
+    const baseHost = validatedHost.origin;
+    const itemUrl = `${baseHost}/accurate/api/item/list.do?fields=id,no,name,itemType,unitPrice,availableToSell,itemCategoryName,suspended&sp.pageSize=100`;
+    const vendorUrl = `${baseHost}/accurate/api/vendor/list.do?fields=id,vendorNo,name,billCity,contactName,suspended&sp.pageSize=100`;
+
+    const [itemResp, vendorResp] = await Promise.all([
+      fetchAccurateJson(itemUrl, apiToken, secretKey, 'GET'),
+      fetchAccurateJson(vendorUrl, apiToken, secretKey, 'GET').catch(() => ({
+        status: 200,
+        body: { s: true, d: [] as unknown[] },
+      })),
+    ]);
+
+    if (itemResp.status < 200 || itemResp.status >= 300 || itemResp.body.s === false) {
+      res.status(502).json({
+        error: extractAccurateError(itemResp.body, itemResp.status),
+        database: dbMeta,
+      });
+      return;
+    }
+
+    const rawItems = Array.isArray(itemResp.body.d) ? itemResp.body.d : [];
+    const items = rawItems
+      .filter((row): row is Record<string, unknown> => Boolean(row && typeof row === 'object'))
+      .slice(0, 100)
+      .map((row) => {
+        const rawNo = String(row.no ?? row.id ?? '').trim();
+        const safeSku = rawNo
+          .toUpperCase()
+          .replace(/[^A-Z0-9_.\-/]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 40);
+        const name = String(row.name ?? rawNo ?? 'ITEM').trim().slice(0, 120);
+        const rawCat = String(row.itemCategoryName ?? row.itemType ?? '').toUpperCase();
+        const category = rawCat.includes('AKSESORIS') || rawCat.includes('ACC')
+          ? 'AKSESORIS'
+          : rawCat.includes('GADGET') || rawCat.includes('UNIT') || rawCat.includes('HP')
+          ? 'GADGET'
+          : rawCat.includes('SCRAP')
+          ? 'SCRAP'
+          : 'SPAREPART';
+        const price = Math.max(0, Math.min(500000000, Number(row.unitPrice) || 0));
+        const availableQty = Math.max(0, Math.min(100000, Math.round(Number(row.availableToSell) || 0)));
+        const active = row.suspended === true ? false : true;
+        return {
+          accurateId: String(row.id ?? ''),
+          sku: safeSku.length >= 2 ? safeSku : `ACC-${String(row.id ?? Date.now()).slice(0, 12)}`,
+          name: name.length >= 2 ? name : `Item ${safeSku}`,
+          category,
+          price,
+          availableQty,
+          active,
+        };
+      });
+
+    const rawVendors = Array.isArray(vendorResp.body.d) ? vendorResp.body.d : [];
+    const suppliers = rawVendors
+      .filter((row): row is Record<string, unknown> => Boolean(row && typeof row === 'object'))
+      .slice(0, 60)
+      .map((row) => {
+        const rawCode = String(row.vendorNo ?? `V-${row.id ?? ''}`).trim().slice(0, 30);
+        const rawCity = String(row.billCity ?? '').trim().slice(0, 60);
+        return {
+          accurateId: String(row.id ?? ''),
+          code: rawCode.length >= 2 ? rawCode : `V-${String(row.id ?? '01').slice(0, 20)}`,
+          name: String(row.name ?? '').trim().slice(0, 100),
+          city: rawCity.length >= 2 ? rawCity : 'Indonesia',
+          contactName: String(row.contactName ?? '').trim().slice(0, 80),
+          active: row.suspended === true ? false : true,
+        };
+      })
+      .filter((v) => v.name.length >= 2);
+
+    res.json({
+      ok: true,
+      slotId,
+      database: dbMeta,
+      items,
+      suppliers,
+      syncedAtIso: new Date().toISOString(),
+    });
+  } catch (err) {
+    res.status(502).json({
+      error:
+        err instanceof Error
+          ? err.message.slice(0, 240)
+          : 'Gagal menyinkronkan data dari Accurate Online.',
+    });
+  }
+});
+
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
+    const legacyDir = path.join(__dirname, 'static', 'lama');
+    app.get(['/lama', '/lama/'], (_req, res) => {
+      res.sendFile(path.join(legacyDir, 'index.html'));
+    });
+
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -349,10 +796,13 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.join(__dirname, 'dist');
-    app.use(express.static(distDir));
+    const outDir = path.join(__dirname, 'public');
+    app.use(express.static(outDir));
+    app.get(['/lama', '/lama/'], (_req, res) => {
+      res.sendFile(path.join(outDir, 'lama', 'index.html'));
+    });
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+      res.sendFile(path.join(outDir, 'index.html'));
     });
   }
 

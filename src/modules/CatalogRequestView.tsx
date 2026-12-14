@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { AlertCircle, CheckCircle2, Sparkles } from 'lucide-react';
 import { BRANCHES, formatDateTime, formatRp, makeDocId } from '../constants';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { formatDbError, upsertRecord } from '../dbClient';
+import { runSmartLocalDuplicateCheck } from '../smartMatcher';
 import type {
   CatalogRequest,
   CatalogRequestType,
@@ -62,7 +62,7 @@ export const CatalogRequestView: React.FC<Props> = ({
   const [feedback, setFeedback] = useState<{ ok?: boolean; text: string } | null>(null);
   const [aiChecking, setAiChecking] = useState(false);
   const [aiResult, setAiResult] = useState<AiDuplicateResult | null>(null);
-  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiMode, setAiMode] = useState<'AI' | 'LOCAL'>('AI');
 
   // Automatic real-time duplicate / same-item search across all branches
   const nameToCheck = reqType === 'RENAME' ? newName : itemName;
@@ -91,7 +91,6 @@ export const CatalogRequestView: React.FC<Props> = ({
   async function runAiDuplicateCheck() {
     if (nameToCheck.trim().length < 3) return;
     setAiChecking(true);
-    setAiError(null);
     setAiResult(null);
     try {
       const res = await fetch('/api/ai/duplicate-check', {
@@ -112,12 +111,19 @@ export const CatalogRequestView: React.FC<Props> = ({
         }),
       });
       const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Gagal menjalankan pengecekan AI.');
+      if (!res.ok || !Array.isArray(data.similarItems)) {
+        throw new Error(data.error || 'Server AI tidak tersedia.');
       }
+      setAiMode('AI');
       setAiResult(data as AiDuplicateResult);
-    } catch (err) {
-      setAiError(err instanceof Error ? err.message : 'Gagal menghubungi server AI.');
+    } catch {
+      const localRes = runSmartLocalDuplicateCheck(
+        nameToCheck.trim(),
+        inventory,
+        reqType === 'RENAME' ? targetItemId : undefined
+      );
+      setAiMode('LOCAL');
+      setAiResult(localRes);
     } finally {
       setAiChecking(false);
     }
@@ -156,7 +162,7 @@ export const CatalogRequestView: React.FC<Props> = ({
         : selectedItem?.sku || '';
 
     try {
-      await setDoc(doc(db, 'catalogRequests', id), {
+      await upsertRecord('catalogRequests', id, {
         type: reqType,
         itemName: computedItemName.slice(0, 120),
         targetItemId: selectedItem?.id || '',
@@ -177,8 +183,6 @@ export const CatalogRequestView: React.FC<Props> = ({
         reviewedByUid: '',
         reviewedByName: '',
         reviewNote: '',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       });
 
       setItemName('');
@@ -191,7 +195,7 @@ export const CatalogRequestView: React.FC<Props> = ({
         text: `${TYPE_LABELS[reqType]} berhasil diajukan dan masuk antrean approval Store Leader.`,
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `catalogRequests/${id}`);
+      setFeedback({ text: formatDbError(err, 'Gagal mengajukan request ke Supabase.') });
     } finally {
       setSubmitting(false);
     }
@@ -218,7 +222,6 @@ export const CatalogRequestView: React.FC<Props> = ({
               setReqType(key);
               setFeedback(null);
               setAiResult(null);
-              setAiError(null);
             }}
             className={`px-3.5 py-2 text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 transition-colors ${
               reqType === key
@@ -571,15 +574,16 @@ export const CatalogRequestView: React.FC<Props> = ({
             </p>
           )}
 
-          {aiError && (
-            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
-              {aiError}
-            </div>
-          )}
-
           {aiResult && (
             <div className="border-t border-slate-200 pt-4 space-y-2">
-              <p className="text-xs font-semibold text-slate-900">Analisis AI Katalog</p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-slate-900">
+                  {aiMode === 'AI' ? 'Analisis AI Katalog' : 'Analisis Pencocokan Cerdas Katalog'}
+                </p>
+                {aiMode === 'LOCAL' && (
+                  <span className="text-[11px] text-slate-500">Mode lokal otomatis</span>
+                )}
+              </div>
               <p className="text-xs text-slate-700 leading-relaxed">{aiResult.advice}</p>
               {aiResult.similarItems.length > 0 && (
                 <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg">

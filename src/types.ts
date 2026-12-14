@@ -46,7 +46,7 @@ export interface StaffDirectoryEntry {
   updatedAt?: unknown;
 }
 
-export type StockByBranch = Record<BranchName, number>;
+export type StockByBranch = Record<string, number>;
 
 export interface InventoryItem {
   id: string;
@@ -164,6 +164,8 @@ export interface ServiceOrder {
   reviewedByUid: string;
   reviewedByName: string;
   reviewNote: string;
+  accurateCustomerNo?: string;
+  accurateSynced?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -206,6 +208,8 @@ export interface PushNotification {
   updatedAt?: unknown;
 }
 
+export type AccurateConnectionStatus = 'UNTESTED' | 'CONNECTED' | 'ERROR';
+
 export interface AccurateSecretRecord {
   id: string;
   slotId: string;
@@ -218,8 +222,32 @@ export interface AccurateSecretRecord {
   fingerprint: string;
   isConfigured: boolean;
   active: boolean;
+  accurateDbId?: string;
+  accurateDbAlias?: string;
+  accurateHost?: string;
+  connectionStatus?: AccurateConnectionStatus;
+  connectionMessage?: string;
+  lastTestedAtIso?: string;
+  lastSyncedAtIso?: string;
+  lastSyncItemCount?: number;
+  lastSyncSupplierCount?: number;
   updatedByUid: string;
   updatedByName: string;
+  updatedAt?: unknown;
+}
+
+export interface AccurateBranchDirectory {
+  id: string;
+  slotId: string;
+  branchOrder: number;
+  branchCode: string;
+  branchName: string;
+  accurateDbId: string;
+  accurateDbAlias: string;
+  lastSyncedAtIso: string;
+  itemCount: number;
+  supplierCount: number;
+  active: boolean;
   updatedAt?: unknown;
 }
 

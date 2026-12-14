@@ -1,9 +1,7 @@
 import React, { useState } from 'react';
-import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { Database, ShieldCheck, UserPlus } from 'lucide-react';
+import { ShieldCheck, UserPlus } from 'lucide-react';
 import { BRANCHES, makeDocId, ROLE_LABELS } from '../constants';
-import { db, handleFirestoreError, OperationType } from '../firebase';
-import { seedInitialOperationsData } from '../seed';
+import { formatDbError, patchRecord, upsertRecord } from '../dbClient';
 import type { BranchName, StaffDirectoryEntry, UserProfile, UserRole } from '../types';
 
 interface Props {
@@ -29,7 +27,6 @@ export const SuperadminUsersView: React.FC<Props> = ({
   const [newRole, setNewRole] = useState<UserRole>('CREW_STORE');
   const [newBranch, setNewBranch] = useState<BranchName>('Pejaten');
   const [savingId, setSavingId] = useState<string | null>(null);
-  const [seeding, setSeeding] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   async function updateAccountRole(
@@ -41,22 +38,20 @@ export const SuperadminUsersView: React.FC<Props> = ({
     setSavingId(account.uid);
     setFeedback(null);
     try {
-      await updateDoc(doc(db, 'users', account.uid), {
+      await patchRecord('users', account.uid, {
         role,
         branch,
         active,
-        updatedAt: serverTimestamp(),
       });
-      await setDoc(doc(db, 'staffProfiles', account.uid), {
+      await upsertRecord('staffProfiles', account.uid, {
         displayName: account.displayName,
         role,
         branch,
         active,
-        updatedAt: serverTimestamp(),
       });
       setFeedback(`Akses ${account.displayName} diperbarui menjadi ${ROLE_LABELS[role]} (${branch}).`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `users/${account.uid}`);
+      setFeedback(formatDbError(err, 'Gagal memperbarui peran akun.'));
     } finally {
       setSavingId(null);
     }
@@ -69,36 +64,18 @@ export const SuperadminUsersView: React.FC<Props> = ({
     setFeedback(null);
     const id = makeDocId('staff');
     try {
-      await setDoc(doc(db, 'staffProfiles', id), {
+      await upsertRecord('staffProfiles', id, {
         displayName: newName.trim().slice(0, 80),
         role: newRole,
         branch: newBranch,
         active: true,
-        updatedAt: serverTimestamp(),
       });
       setNewName('');
       setFeedback(`Staf ${newName.trim()} ditambahkan ke direktori operasional (${ROLE_LABELS[newRole]}).`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `staffProfiles/${id}`);
+      setFeedback(formatDbError(err, 'Gagal menambahkan staf baru.'));
     } finally {
       setSavingId(null);
-    }
-  }
-
-  async function handleSeedData() {
-    setSeeding(true);
-    setFeedback(null);
-    try {
-      const didSeed = await seedInitialOperationsData(currentUser.uid, currentUser.displayName);
-      setFeedback(
-        didSeed
-          ? 'Data operasional awal (Superadmin Ibrahim & Prana Hadi, stok 6 cabang, pemasok, PO, PP, scrap, notifikasi) berhasil dimuat.'
-          : 'Data operasional awal sudah pernah dimuat sebelumnya.'
-      );
-    } catch (err) {
-      setFeedback(err instanceof Error ? err.message : 'Gagal memuat data awal.');
-    } finally {
-      setSeeding(false);
     }
   }
 
@@ -113,15 +90,6 @@ export const SuperadminUsersView: React.FC<Props> = ({
             Manajemen Akun Superadmin &amp; Pembagian Peran
           </h1>
         </div>
-        <button
-          type="button"
-          onClick={handleSeedData}
-          disabled={seeding}
-          className="h-9 px-4 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 inline-flex items-center gap-1.5 disabled:opacity-50"
-        >
-          <Database className="w-3.5 h-3.5" />
-          {seeding ? 'Memuat Data Awal…' : 'Muat Data Operasional Awal'}
-        </button>
       </div>
 
       {/* Superadmin Roster Callout */}

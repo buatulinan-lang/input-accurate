@@ -1,8 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { CheckCircle2, PackageCheck } from 'lucide-react';
 import { formatDateTime, formatRp } from '../constants';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { formatDbError, patchRecord } from '../dbClient';
 import type { InventoryItem, PurchaseOrder, UserProfile } from '../types';
 
 interface Props {
@@ -46,16 +45,14 @@ export const GoodsReceiptView: React.FC<Props> = ({
       supplierInvoiceRef.trim().slice(0, 50) || `FB-${new Date().getFullYear()}-${stamp}`;
 
     try {
-      await updateDoc(doc(db, 'purchaseOrders', selectedPO.id), {
+      await patchRecord('purchaseOrders', selectedPO.id, {
         status: 'RECEIVED',
         receiptNo,
         invoiceNo,
         receivedQty: qtyNum,
         receivedByName: user.displayName,
-        updatedAt: serverTimestamp(),
       });
 
-      // Automatically increment branch inventory stock if linked to master inventory item
       const matchedItem =
         inventory.find((i) => i.id === selectedPO.itemId) ||
         inventory.find((i) => i.sku && i.sku === selectedPO.sku);
@@ -66,10 +63,9 @@ export const GoodsReceiptView: React.FC<Props> = ({
           [selectedPO.targetBranch]:
             (matchedItem.stockByBranch[selectedPO.targetBranch] ?? 0) + qtyNum,
         };
-        await updateDoc(doc(db, 'inventory', matchedItem.id), {
+        await patchRecord('inventory', matchedItem.id, {
           stockByBranch: nextStock,
           updatedByUid: user.uid,
-          updatedAt: serverTimestamp(),
         });
       }
 
@@ -80,7 +76,7 @@ export const GoodsReceiptView: React.FC<Props> = ({
       setSupplierInvoiceRef('');
       setSelectedId('');
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `purchaseOrders/${selectedPO.id}`);
+      setFeedback(formatDbError(err, 'Gagal memproses penerimaan barang.'));
     } finally {
       setSaving(false);
     }

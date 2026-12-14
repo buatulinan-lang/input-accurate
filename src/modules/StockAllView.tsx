@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { Search, ArrowUpRight, AlertTriangle } from 'lucide-react';
 import { BRANCHES, formatRp } from '../constants';
-import type { BranchName, InventoryItem, ItemCategory } from '../types';
+import type { AccurateBranchDirectory, BranchName, InventoryItem, ItemCategory } from '../types';
 
 interface Props {
   inventory: InventoryItem[];
   loading: boolean;
+  syncedBranches?: AccurateBranchDirectory[];
   sparepartBranchScope?: BranchName;
   allowBranchSwitch?: boolean;
   onQuickRequestRestock?: (item: InventoryItem, branch: BranchName) => void;
@@ -14,6 +15,7 @@ interface Props {
 export const StockAllView: React.FC<Props> = ({
   inventory,
   loading,
+  syncedBranches = [],
   sparepartBranchScope,
   allowBranchSwitch = false,
   onQuickRequestRestock,
@@ -22,14 +24,26 @@ export const StockAllView: React.FC<Props> = ({
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | ItemCategory>(
     sparepartBranchScope ? 'SPAREPART' : 'ALL'
   );
-  const [selectedBranch, setSelectedBranch] = useState<'ALL' | BranchName>(
+  const [selectedBranch, setSelectedBranch] = useState<string>(
     sparepartBranchScope || 'ALL'
   );
   const [onlyLowStock, setOnlyLowStock] = useState(false);
 
+  const branchColumns = useMemo(() => {
+    const orderedAccurate = [...syncedBranches]
+      .filter((b) => b.active && b.branchName)
+      .sort((a, b) => a.branchOrder - b.branchOrder)
+      .map((b) => b.branchName);
+    const merged: string[] = [...orderedAccurate];
+    for (const def of BRANCHES) {
+      if (!merged.includes(def)) merged.push(def);
+    }
+    return merged;
+  }, [syncedBranches]);
+
   const isTechSparepartMode = Boolean(sparepartBranchScope);
-  const activeBranch: BranchName =
-    selectedBranch === 'ALL' ? sparepartBranchScope || 'Pejaten' : selectedBranch;
+  const activeBranch: string =
+    selectedBranch === 'ALL' ? sparepartBranchScope || branchColumns[0] || 'Pejaten' : selectedBranch;
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -44,16 +58,16 @@ export const StockAllView: React.FC<Props> = ({
       }
       if (onlyLowStock) {
         if (isTechSparepartMode || selectedBranch !== 'ALL') {
-          const br = isTechSparepartMode ? activeBranch : (selectedBranch as BranchName);
+          const br = isTechSparepartMode ? activeBranch : selectedBranch;
           if ((item.stockByBranch[br] ?? 0) > 2) return false;
         } else {
-          const total = BRANCHES.reduce((sum, b) => sum + (item.stockByBranch[b] ?? 0), 0);
+          const total = branchColumns.reduce((sum, b) => sum + (item.stockByBranch[b] ?? 0), 0);
           if (total > 5) return false;
         }
       }
       return true;
     });
-  }, [inventory, query, categoryFilter, selectedBranch, onlyLowStock, isTechSparepartMode, activeBranch]);
+  }, [inventory, query, categoryFilter, selectedBranch, onlyLowStock, isTechSparepartMode, activeBranch, branchColumns]);
 
   const summary = useMemo(() => {
     let totalUnits = 0;
@@ -61,13 +75,13 @@ export const StockAllView: React.FC<Props> = ({
     for (const item of filtered) {
       const qty =
         isTechSparepartMode || selectedBranch !== 'ALL'
-          ? item.stockByBranch[isTechSparepartMode ? activeBranch : (selectedBranch as BranchName)] ?? 0
-          : BRANCHES.reduce((acc, b) => acc + (item.stockByBranch[b] ?? 0), 0);
+          ? item.stockByBranch[isTechSparepartMode ? activeBranch : selectedBranch] ?? 0
+          : branchColumns.reduce((acc, b) => acc + (item.stockByBranch[b] ?? 0), 0);
       totalUnits += qty;
       if (qty === 0) outOfStockCount += 1;
     }
     return { totalSkus: filtered.length, totalUnits, outOfStockCount };
-  }, [filtered, isTechSparepartMode, selectedBranch, activeBranch]);
+  }, [filtered, isTechSparepartMode, selectedBranch, activeBranch, branchColumns]);
 
   return (
     <div className="space-y-6">
@@ -90,10 +104,10 @@ export const StockAllView: React.FC<Props> = ({
             <select
               id="tech-branch-switch"
               value={activeBranch}
-              onChange={(e) => setSelectedBranch(e.target.value as BranchName)}
+              onChange={(e) => setSelectedBranch(e.target.value)}
               className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:outline-2 focus:outline-slate-900"
             >
-              {BRANCHES.map((b) => (
+              {branchColumns.map((b) => (
                 <option key={b} value={b}>
                   {b}
                 </option>
@@ -164,11 +178,11 @@ export const StockAllView: React.FC<Props> = ({
             <select
               aria-label="Filter cabang"
               value={selectedBranch}
-              onChange={(e) => setSelectedBranch(e.target.value as 'ALL' | BranchName)}
+              onChange={(e) => setSelectedBranch(e.target.value)}
               className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:outline-2 focus:outline-slate-900"
             >
-              <option value="ALL">Semua 6 Cabang</option>
-              {BRANCHES.map((b) => (
+              <option value="ALL">Semua {branchColumns.length} Cabang</option>
+              {branchColumns.map((b) => (
                 <option key={b} value={b}>
                   Cabang {b}
                 </option>
@@ -221,8 +235,8 @@ export const StockAllView: React.FC<Props> = ({
                     </>
                   ) : selectedBranch === 'ALL' ? (
                     <>
-                      {BRANCHES.map((b) => (
-                        <th key={b} className="py-3 px-3 text-right">
+                      {branchColumns.map((b) => (
+                        <th key={b} className="py-3 px-3 text-right whitespace-nowrap">
                           {b}
                         </th>
                       ))}
@@ -235,7 +249,7 @@ export const StockAllView: React.FC<Props> = ({
               </thead>
               <tbody className="divide-y divide-slate-200/80 text-sm">
                 {filtered.map((item) => {
-                  const total = BRANCHES.reduce((sum, b) => sum + (item.stockByBranch[b] ?? 0), 0);
+                  const total = branchColumns.reduce((sum, b) => sum + (item.stockByBranch[b] ?? 0), 0);
                   const branchQty = item.stockByBranch[activeBranch] ?? 0;
                   return (
                     <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
@@ -288,7 +302,7 @@ export const StockAllView: React.FC<Props> = ({
                             {onQuickRequestRestock && branchQty <= 1 ? (
                               <button
                                 type="button"
-                                onClick={() => onQuickRequestRestock(item, activeBranch)}
+                                onClick={() => onQuickRequestRestock(item, activeBranch as BranchName)}
                                 className="inline-flex items-center gap-1 text-xs font-semibold text-slate-900 hover:underline whitespace-nowrap"
                               >
                                 Minta Restock <ArrowUpRight className="w-3.5 h-3.5" />
@@ -300,7 +314,7 @@ export const StockAllView: React.FC<Props> = ({
                         </>
                       ) : selectedBranch === 'ALL' ? (
                         <>
-                          {BRANCHES.map((b) => {
+                          {branchColumns.map((b) => {
                             const qty = item.stockByBranch[b] ?? 0;
                             return (
                               <td

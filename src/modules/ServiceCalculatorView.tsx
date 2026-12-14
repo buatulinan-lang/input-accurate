@@ -1,6 +1,15 @@
-import React, { useMemo, useState } from 'react';
-import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { Check, CheckCircle2, Plus, Trash2, AlertCircle } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Link2,
+  Plus,
+  Search,
+  Trash2,
+  UserCheck,
+  X,
+} from 'lucide-react';
 import {
   ACCESSORIES_OPTIONS,
   BRANCHES,
@@ -11,7 +20,14 @@ import {
   SERVICE_CATEGORIES,
   WORK_STATUSES,
 } from '../constants';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { formatDbError, patchRecord, upsertRecord } from '../dbClient';
+import {
+  callInaccApi,
+  isInaccApiConfigured,
+  searchAccurateCustomers,
+  type AccurateCustomer,
+  type InaccSubmitPPResult,
+} from '../inaccApi';
 import type {
   BranchName,
   InventoryItem,
@@ -65,6 +81,54 @@ export const ServiceCalculatorView: React.FC<Props> = ({
 
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ ok?: boolean; text: string } | null>(null);
+
+  // Accurate Online live customer search & sync via inacc-api
+  const accurateAvailable = isInaccApiConfigured();
+  const [accurateQuery, setAccurateQuery] = useState('');
+  const [accurateSearching, setAccurateSearching] = useState(false);
+  const [accurateResults, setAccurateResults] = useState<AccurateCustomer[]>([]);
+  const [accurateSearchErr, setAccurateSearchErr] = useState<string | null>(null);
+  const [selectedAccurateCustomer, setSelectedAccurateCustomer] =
+    useState<AccurateCustomer | null>(null);
+  const [sendToAccurate, setSendToAccurate] = useState(true);
+
+  useEffect(() => {
+    if (!accurateAvailable || tab !== 'NEW_PP' || selectedAccurateCustomer) {
+      setAccurateResults([]);
+      setAccurateSearchErr(null);
+      return;
+    }
+    const q = accurateQuery.trim();
+    if (q.length < 2) {
+      setAccurateResults([]);
+      setAccurateSearchErr(null);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setAccurateSearching(true);
+      setAccurateSearchErr(null);
+      try {
+        const list = await searchAccurateCustomers(q);
+        if (!cancelled) setAccurateResults(list);
+      } catch (err) {
+        if (!cancelled) {
+          setAccurateResults([]);
+          setAccurateSearchErr(
+            err instanceof Error ? err.message : 'Gagal mencari pelanggan di Accurate.'
+          );
+        }
+      } finally {
+        if (!cancelled) setAccurateSearching(false);
+      }
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [accurateAvailable, tab, accurateQuery, selectedAccurateCustomer]);
 
   const openPps = useMemo(
     () => serviceOrders.filter((s) => s.status === 'OPEN_PP' || s.status === 'REJECTED'),
@@ -197,6 +261,33 @@ export const ServiceCalculatorView: React.FC<Props> = ({
     setFeedback(null);
   }
 
+  function buildAccurateItemsList(): Array<{ kode: string; nama: string; harga: number }> {
+    const list: Array<{ kode: string; nama: string; harga: number }> = [
+      {
+        kode: 'JASA-SVC',
+        nama: activePreset.jasaName,
+        harga: calc.serviceFee,
+      },
+    ];
+    if (calc.qcFee > 0) {
+      list.push({
+        kode: 'JASA-QC',
+        nama: 'JASA QC MFLASH CARE',
+        harga: calc.qcFee,
+      });
+    }
+    for (const sku of scannedSkus) {
+      const item = inventory.find((i) => i.sku === sku);
+      if (!item) continue;
+      list.push({
+        kode: item.sku,
+        nama: item.name,
+        harga: item.price,
+      });
+    }
+    return list;
+  }
+
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     if (!allSopPass) return;
@@ -205,7 +296,31 @@ export const ServiceCalculatorView: React.FC<Props> = ({
 
     try {
       if (tab === 'CONTINUE_PP' && selectedPpId) {
-        await updateDoc(doc(db, 'serviceOrders', selectedPpId), {
+        const currentOrder = serviceOrders.find((o) => o.id === selectedPpId);
+        let syncedFpNo = '';
+        let accurateNotice = '';
+
+        if (accurateAvailable && sendToAccurate && currentOrder?.accurateSynced) {
+          try {
+            const accRes = await callInaccApi<InaccSubmitPPResult>('faktur_dari_pp', {
+              ppNo: currentOrder.ppNumber,
+              items: buildAccurateItemsList(),
+              total: calc.totalAmount,
+            });
+            syncedFpNo = accRes.faktur?.no || accRes.no || '';
+            if (syncedFpNo) {
+              accurateNotice = ` Terkirim ke Accurate (${syncedFpNo}).`;
+            } else if (accRes.menunggu || accRes.faktur?.menunggu) {
+              accurateNotice = ' Pengajuan faktur dikirim ke antrean persetujuan Accurate.';
+            }
+          } catch (accErr) {
+            accurateNotice = ` (Catatan Accurate: ${
+              accErr instanceof Error ? accErr.message : 'gagal kirim langsung'
+            } — tetap disimpan di Supabase).`;
+          }
+        }
+
+        await patchRecord('serviceOrders', selectedPpId, {
           damageType,
           workStatus,
           dueDate,
@@ -217,32 +332,102 @@ export const ServiceCalculatorView: React.FC<Props> = ({
           totalAmount: calc.totalAmount,
           scannedSkus,
           notes: notes.trim().slice(0, 400),
-          status: 'PENDING_SL',
-          updatedAt: serverTimestamp(),
+          ...(syncedFpNo ? { fpNumber: syncedFpNo, status: 'INVOICED' } : { status: 'PENDING_SL' }),
         });
         setFeedback({
           ok: true,
-          text: 'Pengiriman Pesanan berhasil dilanjutkan dan diajukan ke approval Store Leader untuk menjadi Faktur Penjualan.',
+          text: syncedFpNo
+            ? `Pengiriman Pesanan berhasil dilanjutkan menjadi Faktur Penjualan ${syncedFpNo} di Accurate dan tersimpan di Supabase.`
+            : `Pengiriman Pesanan berhasil dilanjutkan dan diajukan ke approval Store Leader untuk menjadi Faktur Penjualan.${accurateNotice}`,
         });
         setSelectedPpId('');
       } else {
         const id = makeDocId('svc');
-        const ppNumber = `PP-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`;
-        await setDoc(doc(db, 'serviceOrders', id), {
+        const cleanHp = customerPhone.replace(/\D/g, '').slice(0, 20);
+        const cleanName = customerName.trim().slice(0, 80);
+        const cleanBrand = unitBrand.trim().slice(0, 40);
+        const cleanModel = unitModel.trim().slice(0, 80);
+        const cleanDp = Math.max(0, Number(dpAmount) || 0);
+        const cleanNotes = notes.trim().slice(0, 400);
+
+        let ppNumber = `PP-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`;
+        let fpNumber = '';
+        let finalStatus: ServiceOrder['status'] = submitMode;
+        let accurateSynced = false;
+        let accurateNotice = '';
+
+        if (accurateAvailable && sendToAccurate && selectedAccurateCustomer) {
+          const aksi = submitMode === 'PENDING_SL' ? 'buat_pp_faktur' : 'buat_pp';
+          const accuratePayload = {
+            pelanggan: {
+              no: selectedAccurateCustomer.no,
+              nama: selectedAccurateCustomer.nama,
+            },
+            nama: cleanName,
+            hp: cleanHp,
+            admin: user.displayName,
+            merk: cleanBrand,
+            unit: cleanModel,
+            kerusakan: damageType,
+            teknisi: technicianName,
+            status: workStatus,
+            kategori: category,
+            pin: '',
+            tanpaPin: true,
+            dp: cleanDp,
+            kelengkapan: accessories,
+            ket: cleanNotes,
+            form: {
+              nama: cleanName,
+              hp: cleanHp,
+              admin: user.displayName,
+              merk: cleanBrand,
+              unit: cleanModel,
+              kr: damageType,
+              teknisi: technicianName,
+              status: workStatus,
+              kategori: category,
+              dp: cleanDp,
+              kl: accessories,
+              ket: cleanNotes,
+            },
+            items: buildAccurateItemsList(),
+            total: calc.totalAmount,
+          };
+
+          const accRes = await callInaccApi<InaccSubmitPPResult>(aksi, accuratePayload);
+          const resolvedPp = accRes.pp?.no || accRes.no || '';
+          const resolvedFp = accRes.faktur?.no || '';
+          if (resolvedPp) ppNumber = resolvedPp;
+          if (resolvedFp) {
+            fpNumber = resolvedFp;
+            if (!accRes.faktur?.menunggu && !accRes.menunggu) {
+              finalStatus = 'INVOICED';
+            }
+          }
+          accurateSynced = true;
+          accurateNotice = resolvedFp
+            ? ` Terkirim ke Accurate: PP ${ppNumber} & Faktur ${resolvedFp}.`
+            : accRes.menunggu || accRes.faktur?.menunggu
+            ? ` Terkirim ke Accurate: PP ${ppNumber} (Faktur menunggu persetujuan SL).`
+            : ` Terkirim ke Accurate sebagai ${ppNumber}.`;
+        }
+
+        await upsertRecord('serviceOrders', id, {
           ppNumber,
-          fpNumber: '',
+          fpNumber,
           branch,
-          customerName: customerName.trim().slice(0, 80),
-          customerPhone: customerPhone.replace(/\D/g, '').slice(0, 20),
-          unitBrand: unitBrand.trim().slice(0, 40),
-          unitModel: unitModel.trim().slice(0, 80),
+          customerName: cleanName,
+          customerPhone: cleanHp,
+          unitBrand: cleanBrand,
+          unitModel: cleanModel,
           category,
           damageType,
           technicianName,
           adminName: user.displayName,
           workStatus,
           dueDate,
-          dpAmount: Math.max(0, Number(dpAmount) || 0),
+          dpAmount: cleanDp,
           serviceFee: calc.serviceFee,
           qcFee: calc.qcFee,
           partsTotal: calc.partsTotal,
@@ -251,23 +436,25 @@ export const ServiceCalculatorView: React.FC<Props> = ({
           totalAmount: calc.totalAmount,
           scannedSkus,
           accessories,
-          notes: notes.trim().slice(0, 400),
+          notes: cleanNotes,
           techNotes: '',
-          status: submitMode,
+          status: finalStatus,
+          accurateCustomerNo: selectedAccurateCustomer?.no || '',
+          accurateSynced,
           createdByUid: user.uid,
           createdByName: user.displayName,
           reviewedByUid: '',
           reviewedByName: '',
           reviewNote: '',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
         });
+
         setFeedback({
           ok: true,
-          text:
-            submitMode === 'PENDING_SL'
-              ? `${ppNumber} dibuat dan Faktur Penjualan langsung diajukan ke antrean approval Store Leader.`
-              : `${ppNumber} dibuat sebagai Pengiriman Pesanan terbuka dan masuk daftar pending unit Teknisi ${technicianName}.`,
+          text: accurateSynced
+            ? `Berhasil disimpan ke Supabase & Accurate.${accurateNotice}`
+            : submitMode === 'PENDING_SL'
+            ? `${ppNumber} dibuat di Supabase dan Faktur Penjualan diajukan ke antrean approval Store Leader.`
+            : `${ppNumber} dibuat di Supabase sebagai Pengiriman Pesanan terbuka untuk Teknisi ${technicianName}.`,
         });
       }
 
@@ -277,8 +464,11 @@ export const ServiceCalculatorView: React.FC<Props> = ({
       setScannedSkus([]);
       setNotes('');
       setDpAmount('0');
+      setSelectedAccurateCustomer(null);
+      setAccurateQuery('');
+      setAccurateResults([]);
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'serviceOrders');
+      setFeedback({ text: formatDbError(err, 'Gagal menyimpan Pengiriman Pesanan.') });
     } finally {
       setSaving(false);
     }
@@ -417,6 +607,105 @@ export const ServiceCalculatorView: React.FC<Props> = ({
                   </div>
                 )}
               </div>
+
+              {/* Accurate Online Live Customer Search */}
+              {tab === 'NEW_PP' && accurateAvailable && (
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
+                      <Link2 className="w-3.5 h-3.5 text-emerald-700" />
+                      Sambungan Accurate Online (Cari Pelanggan &amp; Kirim PP)
+                    </div>
+                    <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={sendToAccurate}
+                        onChange={(e) => setSendToAccurate(e.target.checked)}
+                        className="rounded border-slate-300"
+                      />
+                      Kirim langsung ke Accurate saat simpan
+                    </label>
+                  </div>
+
+                  {selectedAccurateCustomer ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs">
+                      <div className="flex items-center gap-2 text-emerald-950">
+                        <UserCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                        <span>
+                          <strong>{selectedAccurateCustomer.nama}</strong>{' '}
+                          <span className="font-mono text-emerald-800">
+                            ({selectedAccurateCustomer.no})
+                          </span>
+                          {selectedAccurateCustomer.hp ? ` · ${selectedAccurateCustomer.hp}` : ''}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedAccurateCustomer(null);
+                          setAccurateQuery('');
+                        }}
+                        className="text-xs font-semibold text-emerald-900 hover:underline inline-flex items-center gap-1"
+                      >
+                        <X className="w-3.5 h-3.5" /> Ganti
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="relative">
+                        <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={accurateQuery}
+                          onChange={(e) => setAccurateQuery(e.target.value)}
+                          placeholder="Cari pelanggan Accurate (ketik min. 2 huruf nama / nomor HP / kode)…"
+                          className="w-full h-9 pl-9 pr-3 rounded-lg border border-slate-300 bg-white text-xs focus:outline-2 focus:outline-slate-900"
+                        />
+                      </div>
+                      {accurateSearching && (
+                        <p className="text-xs text-slate-500">Mencari pelanggan di Accurate…</p>
+                      )}
+                      {accurateSearchErr && (
+                        <p className="text-xs text-amber-800">{accurateSearchErr}</p>
+                      )}
+                      {accurateResults.length > 0 && (
+                        <div className="divide-y divide-slate-200 border border-slate-200 bg-white rounded-lg max-h-44 overflow-y-auto">
+                          {accurateResults.map((c) => (
+                            <button
+                              key={c.no}
+                              type="button"
+                              onClick={() => {
+                                setSelectedAccurateCustomer(c);
+                                setCustomerName(c.nama);
+                                if (c.hp && !customerPhone) {
+                                  setCustomerPhone(c.hp.replace(/\D/g, ''));
+                                }
+                                setAccurateResults([]);
+                                setSendToAccurate(true);
+                              }}
+                              className="w-full text-left px-3 py-2 hover:bg-slate-50 flex items-center justify-between gap-2 text-xs"
+                            >
+                              <span className="font-semibold text-slate-900">{c.nama}</span>
+                              <span className="font-mono text-slate-500 shrink-0">
+                                {c.no}
+                                {c.hp ? ` · ${c.hp}` : ''}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {!accurateSearching &&
+                        !accurateSearchErr &&
+                        accurateQuery.trim().length >= 2 &&
+                        accurateResults.length === 0 && (
+                          <p className="text-xs text-slate-500">
+                            Pelanggan tidak ditemukan di Accurate. Anda tetap bisa isi manual di bawah (tersimpan di Supabase).
+                          </p>
+                        )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
