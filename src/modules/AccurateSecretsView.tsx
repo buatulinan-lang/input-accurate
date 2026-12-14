@@ -362,10 +362,10 @@ export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets }) =
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-slate-500">
-            Superadmin · Integrasi API Accurate 19 Cabang MFlash
+            Superadmin · Integrasi API Accurate Cabang MFlash
           </p>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 mt-0.5">
-            Pengaturan Secret Key General &amp; Token API 19 Cabang
+            Pengaturan Secret Key General &amp; Token API Cabang
           </h1>
         </div>
         {pendingBranchTokensCount > 0 && (
@@ -449,7 +449,7 @@ export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets }) =
               1. General Secret Key (Signature Secret Accurate)
             </h2>
             <p className="text-xs text-slate-500 mt-1">
-              Satu kunci rahasia umum yang dipakai bersama seluruh 19 cabang MFlash. Isi kolom ini hanya jika ingin mengisi pertama kali atau mengganti kunci lama.
+              Satu kunci rahasia umum yang dipakai bersama seluruh cabang MFlash. Isi kolom ini hanya jika ingin mengisi pertama kali atau mengganti kunci lama.
             </p>
           </div>
           <div className="text-right text-xs">
@@ -500,7 +500,7 @@ export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets }) =
         <div className="p-5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-bold text-slate-900">
-              2. Token API per Cabang (19 Cabang MFlash)
+              2. Token API per Database Accurate (satu slot bisa untuk beberapa cabang, mis. "MFlash Klender &amp; Ceger")
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Satu Token API berlaku untuk satu database cabang. Nama dan kode cabang dapat disesuaikan langsung pada kolom tabel.
@@ -645,7 +645,7 @@ export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets }) =
 
         <div className="px-5 py-4 border-t border-slate-200 bg-slate-50/60 flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-slate-500">
-            Menampilkan {visibleBranches.length} dari 19 cabang MFlash. Kolom kosong tidak menimpa token yang sudah tersimpan.
+            Menampilkan {visibleBranches.length} dari {DEFAULT_19_BRANCHES.length} slot. Kolom kosong tidak menimpa token yang sudah tersimpan.
           </p>
           <button
             type="button"

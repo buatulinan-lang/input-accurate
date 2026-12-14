@@ -167,7 +167,7 @@ export const StockAllView: React.FC<Props> = ({
               onChange={(e) => setSelectedBranch(e.target.value as 'ALL' | BranchName)}
               className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:outline-2 focus:outline-slate-900"
             >
-              <option value="ALL">Semua 6 Cabang</option>
+              <option value="ALL">Semua {BRANCHES.length} Cabang</option>
               {BRANCHES.map((b) => (
                 <option key={b} value={b}>
                   Cabang {b}

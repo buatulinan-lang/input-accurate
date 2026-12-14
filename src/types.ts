@@ -1,4 +1,24 @@
-export type BranchName = 'Pejaten' | 'Bekasi' | 'Depok' | 'Tangerang' | 'Bogor' | 'Bandung';
+export type BranchName =
+  | 'Bintara'
+  | 'Ceger'
+  | 'Cibinong'
+  | 'Cibubur'
+  | 'Cikampek'
+  | 'Cilangkap'
+  | 'Cimanggis'
+  | 'Cinere'
+  | 'Condet'
+  | 'Dramaga'
+  | 'Jatiasih'
+  | 'Jatibening'
+  | 'Jatimulya'
+  | 'Jatiwaringin'
+  | 'Karawang'
+  | 'Klender'
+  | 'Pejaten'
+  | 'Radjiman'
+  | 'Sawangan'
+  | 'Warbong';
 
 export type UserRole =
   | 'SUPERADMIN'
@@ -46,7 +66,7 @@ export interface StaffDirectoryEntry {
   updatedAt?: unknown;
 }
 
-export type StockByBranch = Record<BranchName, number>;
+export type StockByBranch = Partial<Record<BranchName, number>>;
 
 export interface InventoryItem {
   id: string;

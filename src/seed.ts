@@ -186,7 +186,7 @@ export async function seedInitialOperationsData(actorUid: string, actorName: str
       price: item.price,
       active: item.active,
       rackLocation: item.rackLocation,
-      stockByBranch: item.stockByBranch,
+      stockByBranch: item.stockByBranch as Record<string, number>,
       updatedByUid: actorUid,
       updatedAt: ts,
     });

@@ -425,7 +425,7 @@ export function App() {
         allowedRoles: ['SUPERADMIN'],
         items: [
           { key: 'superadmin-users', label: 'Akun Ibrahim & Prana Hadi', icon: ShieldCheck },
-          { key: 'accurate-secrets', label: 'Secret Key & Token 19 Cabang', icon: KeyRound },
+          { key: 'accurate-secrets', label: 'Secret Key & Token Accurate Cabang', icon: KeyRound },
         ],
       },
     ];
@@ -543,7 +543,7 @@ export function App() {
     'open-pp': 'Cek PP Belum Jadi Faktur',
     'sl-approvals': 'Approval Terpadu Store Leader',
     'superadmin-users': 'Manajemen Superadmin & Peran',
-    'accurate-secrets': 'Secret Key General & Token API 19 Cabang',
+    'accurate-secrets': 'Secret Key General & Token API Cabang',
   };
 
   return (

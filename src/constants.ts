@@ -1,21 +1,51 @@
 import type { BranchName, ScrapGrade, UserRole, WorkStatus } from './types';
 
+// Sama dengan daftar cabang di aplikasi MFlash lainnya (Monitoring Operasional / Daily Checklist)
 export const BRANCHES: BranchName[] = [
+  'Bintara',
+  'Ceger',
+  'Cibinong',
+  'Cibubur',
+  'Cikampek',
+  'Cilangkap',
+  'Cimanggis',
+  'Cinere',
+  'Condet',
+  'Dramaga',
+  'Jatiasih',
+  'Jatibening',
+  'Jatimulya',
+  'Jatiwaringin',
+  'Karawang',
+  'Klender',
   'Pejaten',
-  'Bekasi',
-  'Depok',
-  'Tangerang',
-  'Bogor',
-  'Bandung',
+  'Radjiman',
+  'Sawangan',
+  'Warbong',
 ];
 
+// Perkiraan titik wilayah cabang (untuk mengurutkan cabang terdekat)
 export const BRANCH_COORDS: Record<BranchName, { lat: number; lng: number }> = {
+  Bintara: { lat: -6.2266, lng: 106.9506 },
+  Ceger: { lat: -6.2716, lng: 106.7125 },
+  Cibinong: { lat: -6.4817, lng: 106.854 },
+  Cibubur: { lat: -6.3682, lng: 106.8932 },
+  Cikampek: { lat: -6.4142, lng: 107.456 },
+  Cilangkap: { lat: -6.3366, lng: 106.898 },
+  Cimanggis: { lat: -6.3713, lng: 106.863 },
+  Cinere: { lat: -6.3349, lng: 106.7845 },
+  Condet: { lat: -6.285, lng: 106.8604 },
+  Dramaga: { lat: -6.5543, lng: 106.7425 },
+  Jatiasih: { lat: -6.301, lng: 106.959 },
+  Jatibening: { lat: -6.2575, lng: 106.9447 },
+  Jatimulya: { lat: -6.2593, lng: 107.0218 },
+  Jatiwaringin: { lat: -6.2706, lng: 106.9093 },
+  Karawang: { lat: -6.3227, lng: 107.3376 },
+  Klender: { lat: -6.2155, lng: 106.8986 },
   Pejaten: { lat: -6.2789, lng: 106.8427 },
-  Depok: { lat: -6.3856, lng: 106.8307 },
-  Bekasi: { lat: -6.2383, lng: 106.9756 },
-  Tangerang: { lat: -6.1783, lng: 106.6319 },
-  Bogor: { lat: -6.5971, lng: 106.806 },
-  Bandung: { lat: -6.9175, lng: 107.6191 },
+  Radjiman: { lat: -6.206, lng: 106.96 },
+  Sawangan: { lat: -6.4002, lng: 106.777 },
+  Warbong: { lat: -6.251, lng: 106.833 },
 };
 
 export function distanceBetweenBranches(a: BranchName, b: BranchName): number {
@@ -152,14 +182,7 @@ export function makeDocId(prefix: string): string {
 }
 
 export function makeEmptyStockMap(): Record<BranchName, number> {
-  return {
-    Pejaten: 0,
-    Bekasi: 0,
-    Depok: 0,
-    Tangerang: 0,
-    Bogor: 0,
-    Bandung: 0,
-  };
+  return Object.fromEntries(BRANCHES.map((b) => [b, 0])) as Record<BranchName, number>;
 }
 
 export interface MFlashBranchSlot {
@@ -169,24 +192,26 @@ export interface MFlashBranchSlot {
   defaultName: string;
 }
 
+// Satu slot = satu database Accurate. Nama slot memuat nama cabang yang dicakup (mis. 'MFlash Klender & Ceger').
 export const DEFAULT_19_BRANCHES: MFlashBranchSlot[] = [
-  { slotId: 'branch-01', branchOrder: 1, branchCode: 'MF-01', defaultName: 'MFlash Pejaten' },
-  { slotId: 'branch-02', branchOrder: 2, branchCode: 'MF-02', defaultName: 'MFlash Bekasi' },
-  { slotId: 'branch-03', branchOrder: 3, branchCode: 'MF-03', defaultName: 'MFlash Depok' },
-  { slotId: 'branch-04', branchOrder: 4, branchCode: 'MF-04', defaultName: 'MFlash Tangerang' },
-  { slotId: 'branch-05', branchOrder: 5, branchCode: 'MF-05', defaultName: 'MFlash Bogor' },
-  { slotId: 'branch-06', branchOrder: 6, branchCode: 'MF-06', defaultName: 'MFlash Bandung' },
-  { slotId: 'branch-07', branchOrder: 7, branchCode: 'MF-07', defaultName: 'MFlash Kemang' },
-  { slotId: 'branch-08', branchOrder: 8, branchCode: 'MF-08', defaultName: 'MFlash Tebet' },
-  { slotId: 'branch-09', branchOrder: 9, branchCode: 'MF-09', defaultName: 'MFlash Kelapa Gading' },
-  { slotId: 'branch-10', branchOrder: 10, branchCode: 'MF-10', defaultName: 'MFlash Bintaro' },
-  { slotId: 'branch-11', branchOrder: 11, branchCode: 'MF-11', defaultName: 'MFlash Serpong' },
-  { slotId: 'branch-12', branchOrder: 12, branchCode: 'MF-12', defaultName: 'MFlash Cibubur' },
-  { slotId: 'branch-13', branchOrder: 13, branchCode: 'MF-13', defaultName: 'MFlash Cikarang' },
-  { slotId: 'branch-14', branchOrder: 14, branchCode: 'MF-14', defaultName: 'MFlash Karawaci' },
-  { slotId: 'branch-15', branchOrder: 15, branchCode: 'MF-15', defaultName: 'MFlash Cimahi' },
-  { slotId: 'branch-16', branchOrder: 16, branchCode: 'MF-16', defaultName: 'MFlash Cirebon' },
-  { slotId: 'branch-17', branchOrder: 17, branchCode: 'MF-17', defaultName: 'MFlash Semarang' },
-  { slotId: 'branch-18', branchOrder: 18, branchCode: 'MF-18', defaultName: 'MFlash Yogyakarta' },
-  { slotId: 'branch-19', branchOrder: 19, branchCode: 'MF-19', defaultName: 'MFlash Surabaya' },
+  { slotId: 'branch-01', branchOrder: 1, branchCode: 'MF-01', defaultName: 'MFlash Bintara' },
+  { slotId: 'branch-02', branchOrder: 2, branchCode: 'MF-02', defaultName: 'MFlash Ceger' },
+  { slotId: 'branch-03', branchOrder: 3, branchCode: 'MF-03', defaultName: 'MFlash Cibinong' },
+  { slotId: 'branch-04', branchOrder: 4, branchCode: 'MF-04', defaultName: 'MFlash Cibubur' },
+  { slotId: 'branch-05', branchOrder: 5, branchCode: 'MF-05', defaultName: 'MFlash Cikampek' },
+  { slotId: 'branch-06', branchOrder: 6, branchCode: 'MF-06', defaultName: 'MFlash Cilangkap' },
+  { slotId: 'branch-07', branchOrder: 7, branchCode: 'MF-07', defaultName: 'MFlash Cimanggis' },
+  { slotId: 'branch-08', branchOrder: 8, branchCode: 'MF-08', defaultName: 'MFlash Cinere' },
+  { slotId: 'branch-09', branchOrder: 9, branchCode: 'MF-09', defaultName: 'MFlash Condet' },
+  { slotId: 'branch-10', branchOrder: 10, branchCode: 'MF-10', defaultName: 'MFlash Dramaga' },
+  { slotId: 'branch-11', branchOrder: 11, branchCode: 'MF-11', defaultName: 'MFlash Jatiasih' },
+  { slotId: 'branch-12', branchOrder: 12, branchCode: 'MF-12', defaultName: 'MFlash Jatibening' },
+  { slotId: 'branch-13', branchOrder: 13, branchCode: 'MF-13', defaultName: 'MFlash Jatimulya' },
+  { slotId: 'branch-14', branchOrder: 14, branchCode: 'MF-14', defaultName: 'MFlash Jatiwaringin' },
+  { slotId: 'branch-15', branchOrder: 15, branchCode: 'MF-15', defaultName: 'MFlash Karawang' },
+  { slotId: 'branch-16', branchOrder: 16, branchCode: 'MF-16', defaultName: 'MFlash Klender' },
+  { slotId: 'branch-17', branchOrder: 17, branchCode: 'MF-17', defaultName: 'MFlash Pejaten' },
+  { slotId: 'branch-18', branchOrder: 18, branchCode: 'MF-18', defaultName: 'MFlash Radjiman' },
+  { slotId: 'branch-19', branchOrder: 19, branchCode: 'MF-19', defaultName: 'MFlash Sawangan' },
+  { slotId: 'branch-20', branchOrder: 20, branchCode: 'MF-20', defaultName: 'MFlash Warbong' },
 ];
