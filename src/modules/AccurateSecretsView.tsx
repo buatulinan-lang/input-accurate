@@ -277,12 +277,14 @@ export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets }) =
         const batch = writeBatch(db);
         const ts = serverTimestamp();
 
-        for (const item of rawItems.slice(0, 3000)) {
+        for (const item of rawItems.slice(0, 5000)) {
           const sku = String(item.sku || '').trim().toUpperCase();
           if (!sku) continue;
           const itemId = `acc-item-${sku.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 60)}`;
-          const baseStock: Record<string, number> = { ...makeEmptyStockMap() };
-          baseStock[resolvedName] = Math.max(0, Math.round(Number(item.availableQty) || 0));
+          // stok hanya untuk slot database ini; kolom cabang lain tidak disentuh
+          const baseStock: Record<string, number> = {
+            [resolvedName]: Math.max(0, Math.round(Number(item.availableQty) || 0)),
+          };
           batch.set(
             doc(db, 'inventory', itemId),
             {

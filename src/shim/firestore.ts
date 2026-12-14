@@ -120,11 +120,18 @@ export async function getDocs(q: Query | CollectionReference) {
     const j = await panggilServer('vault_status', {});
     return new QuerySnap((j.hasil ?? []).map((d: any) => new DocSnap(d.slotId, { ...d, updatedAt: d.updatedAt ? { __ts: d.updatedAt } : null }, doc(null, KOLEKSI_BRANKAS, d.slotId))));
   }
-  let r = supabase.from('hub_docs').select('id,data').eq('koleksi', q.koleksi).order('diubah', { ascending: false });
-  if ('max' in q && q.max) r = r.limit(q.max);
-  const { data, error } = await r;
-  gagal(error, 'list', q.koleksi);
-  const visible = (data ?? []).filter((d) => !isSoftDeleted(d.data as Record<string, unknown>));
+  // Supabase mengembalikan maks. 1.000 baris per permintaan, jadi diambil per halaman
+  const max = 'max' in q && q.max ? q.max : 20000;
+  const data: Array<{ id: string; data: unknown }> = [];
+  for (let dari = 0; dari < max; dari += 1000) {
+    const sampai = Math.min(dari + 1000, max) - 1;
+    const { data: hal, error } = await supabase.from('hub_docs').select('id,data').eq('koleksi', q.koleksi)
+      .order('diubah', { ascending: false }).order('id').range(dari, sampai);
+    gagal(error, 'list', q.koleksi);
+    data.push(...(hal ?? []));
+    if (!hal || hal.length < sampai - dari + 1) break;
+  }
+  const visible = data.filter((d) => !isSoftDeleted(d.data as Record<string, unknown>));
   return new QuerySnap(visible.map((d) => new DocSnap(d.id, d.data as Record<string, unknown>, doc(null, q.koleksi, d.id))));
 }
 

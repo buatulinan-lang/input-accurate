@@ -34,12 +34,20 @@ export const StockAllView: React.FC<Props> = ({
       .filter((b) => b.active && b.branchName)
       .sort((a, b) => a.branchOrder - b.branchOrder)
       .map((b) => b.branchName);
-    const merged: string[] = [...orderedAccurate];
+    // Kolom dari slot database Accurate yang sudah disinkron (mis. "MFlash Klender & Ceger") yang punya stok,
+    // lalu 20 cabang tetap. Nama cabang di luar daftar resmi (sisa data contoh) tidak ditampilkan.
+    const dariStok = new Set<string>();
+    for (const item of inventory) {
+      for (const [k, v] of Object.entries(item.stockByBranch || {})) {
+        if ((Number(v) || 0) > 0 && !(BRANCHES as string[]).includes(k) && /accurate|mflash|data lama/i.test(k)) dariStok.add(k);
+      }
+    }
+    const merged: string[] = [...orderedAccurate, ...[...dariStok].filter((k) => !orderedAccurate.includes(k)).sort()];
     for (const def of BRANCHES) {
       if (!merged.includes(def)) merged.push(def);
     }
     return merged;
-  }, [syncedBranches]);
+  }, [syncedBranches, inventory]);
 
   const isTechSparepartMode = Boolean(sparepartBranchScope);
   const activeBranch: string =

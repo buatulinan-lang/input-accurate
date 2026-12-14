@@ -10,6 +10,8 @@ function addDaysIso(offset: number): string {
 }
 
 export async function seedInitialOperationsData(actorUid: string, actorName: string): Promise<boolean> {
+  // Dimatikan: database ini dipakai sungguhan, data contoh tidak boleh masuk (lihat ATURAN-PENGEMBANGAN.md).
+  if (actorUid || actorName || true) return false;
   const existing = await getRecord<{ id: string }>('meta', 'seed_v1');
   if (existing) {
     return false;
