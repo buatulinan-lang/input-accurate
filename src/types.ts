@@ -187,6 +187,8 @@ export interface ServiceOrder {
   reviewNote: string;
   accurateCustomerNo?: string;
   accurateSynced?: boolean;
+  accurateDocId?: string; // id dokumen PP di server inacc-api (untuk lanjut ke Faktur)
+  accuratePayload?: Record<string, unknown>; // isian PP yang dikirim ke Accurate (tanpa PIN)
   createdAt?: unknown;
   updatedAt?: unknown;
 }

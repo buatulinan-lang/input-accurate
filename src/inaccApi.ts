@@ -28,7 +28,8 @@ export interface InaccSubmitPPResult {
   no?: string;
   id?: string;
   menunggu?: boolean;
-  pp?: { no?: string; id?: string };
+  dok?: { id?: string };
+  pp?: { no?: string; id?: string; dok?: { id?: string } };
   faktur?: { no?: string; menunggu?: boolean };
 }
 

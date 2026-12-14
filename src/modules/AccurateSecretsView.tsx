@@ -13,6 +13,7 @@ import {
 import { DEFAULT_19_BRANCHES, formatDateTime, makeEmptyStockMap } from '../constants';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import type { AccurateSecretRecord, UserProfile } from '../types';
+import KodeJasaPanel from './KodeJasaPanel';
 
 interface Props {
   currentUser: UserProfile;
@@ -836,6 +837,10 @@ export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets }) =
               : `Simpan Semua Perubahan (${pendingBranchTokensCount})`}
           </button>
         </div>
+      </div>
+
+      <div className="mt-6">
+        <KodeJasaPanel />
       </div>
     </div>
   );

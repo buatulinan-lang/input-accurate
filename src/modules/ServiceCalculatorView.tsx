@@ -21,6 +21,7 @@ import {
   WORK_STATUSES,
 } from '../constants';
 import { formatDbError, patchRecord, upsertRecord } from '../dbClient';
+import { useKodeAccurate } from '../kodeAccurate';
 import {
   callInaccApi,
   isInaccApiConfigured,
@@ -84,6 +85,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
 
   // Accurate Online live customer search & sync via inacc-api
   const accurateAvailable = isInaccApiConfigured();
+  const kodeAcc = useKodeAccurate();
   const [accurateQuery, setAccurateQuery] = useState('');
   const [accurateSearching, setAccurateSearching] = useState(false);
   const [accurateResults, setAccurateResults] = useState<AccurateCustomer[]>([]);
@@ -196,6 +198,14 @@ export const ServiceCalculatorView: React.FC<Props> = ({
       [Boolean(dueDate), 'Due date pengerjaan terisi'],
       [accessories.length > 0, 'Kelengkapan unit dipilih'],
     ];
+    const kirimAcc =
+      accurateAvailable && sendToAccurate &&
+      (tab === 'NEW_PP' || Boolean(serviceOrders.find((o) => o.id === selectedPpId)?.accurateSynced));
+    if (kirimAcc) {
+      if (tab === 'NEW_PP') checks.push([Boolean(selectedAccurateCustomer), 'Customer dipilih dari daftar pelanggan Accurate']);
+      if (calc.serviceFee > 0) checks.push([Boolean(kodeAcc.jasa[activePreset.label]), `Kode jasa Accurate untuk ${activePreset.label} sudah diatur`]);
+      if (calc.qcFee > 0) checks.push([Boolean(kodeAcc.qc), 'Kode JASA QC MFLASH CARE Accurate sudah diatur']);
+    }
     if (needFakturChecks) {
       if (activePreset.requiresPart) {
         checks.push([calc.hasSparepart, `Sparepart untuk ${activePreset.label} sudah dimasukkan`]);
@@ -221,6 +231,12 @@ export const ServiceCalculatorView: React.FC<Props> = ({
     activePreset,
     calc,
     dpAmount,
+    accurateAvailable,
+    sendToAccurate,
+    selectedAccurateCustomer,
+    kodeAcc,
+    serviceOrders,
+    selectedPpId,
   ]);
 
   const allSopPass = sopChecks.every((c) => c[0]);
@@ -261,29 +277,23 @@ export const ServiceCalculatorView: React.FC<Props> = ({
     setFeedback(null);
   }
 
+  // Baris barang untuk Accurate: kode jasa & QC dari pengaturan "Kode Jasa Accurate" (bukan kode karangan),
+  // sparepart/aksesoris memakai kode barang Accurate hasil scan.
   function buildAccurateItemsList(): Array<{ kode: string; nama: string; harga: number }> {
-    const list: Array<{ kode: string; nama: string; harga: number }> = [
-      {
-        kode: 'JASA-SVC',
-        nama: activePreset.jasaName,
-        harga: calc.serviceFee,
-      },
-    ];
+    const list: Array<{ kode: string; nama: string; harga: number }> = [];
+    const jasa = kodeAcc.jasa[activePreset.label];
+    if (calc.serviceFee > 0) {
+      if (!jasa) throw new Error(`Kode jasa Accurate untuk "${activePreset.label}" belum diatur (menu Secret Key & Token → Kode Jasa Accurate).`);
+      list.push({ kode: jasa.kode, nama: jasa.nama, harga: calc.serviceFee });
+    }
     if (calc.qcFee > 0) {
-      list.push({
-        kode: 'JASA-QC',
-        nama: 'JASA QC MFLASH CARE',
-        harga: calc.qcFee,
-      });
+      if (!kodeAcc.qc) throw new Error('Kode JASA QC MFLASH CARE belum diatur (menu Secret Key & Token → Kode Jasa Accurate).');
+      list.push({ kode: kodeAcc.qc.kode, nama: kodeAcc.qc.nama, harga: calc.qcFee });
     }
     for (const sku of scannedSkus) {
       const item = inventory.find((i) => i.sku === sku);
       if (!item) continue;
-      list.push({
-        kode: item.sku,
-        nama: item.name,
-        harga: item.price,
-      });
+      list.push({ kode: item.sku, nama: item.name, harga: item.price });
     }
     return list;
   }
@@ -302,8 +312,14 @@ export const ServiceCalculatorView: React.FC<Props> = ({
 
         if (accurateAvailable && sendToAccurate && currentOrder?.accurateSynced) {
           try {
+            if (!currentOrder.accurateDocId || !currentOrder.accuratePayload) {
+              throw new Error('PP ini dibuat sebelum sambungan Accurate lengkap; buat Faktur langsung di Accurate');
+            }
             const accRes = await callInaccApi<InaccSubmitPPResult>('faktur_dari_pp', {
-              ppNo: currentOrder.ppNumber,
+              ...currentOrder.accuratePayload,
+              ppId: currentOrder.accurateDocId,
+              status: workStatus,
+              kerusakan: damageType,
               items: buildAccurateItemsList(),
               total: calc.totalAmount,
             });
@@ -355,6 +371,8 @@ export const ServiceCalculatorView: React.FC<Props> = ({
         let finalStatus: ServiceOrder['status'] = submitMode;
         let accurateSynced = false;
         let accurateNotice = '';
+        let accurateDocId = '';
+        let savedPayload: Record<string, unknown> | undefined;
 
         if (accurateAvailable && sendToAccurate && selectedAccurateCustomer) {
           const aksi = submitMode === 'PENDING_SL' ? 'buat_pp_faktur' : 'buat_pp';
@@ -396,6 +414,8 @@ export const ServiceCalculatorView: React.FC<Props> = ({
           };
 
           const accRes = await callInaccApi<InaccSubmitPPResult>(aksi, accuratePayload);
+          accurateDocId = accRes.pp?.dok?.id || accRes.dok?.id || '';
+          savedPayload = { ...accuratePayload, items: undefined, total: undefined, pin: undefined };
           const resolvedPp = accRes.pp?.no || accRes.no || '';
           const resolvedFp = accRes.faktur?.no || '';
           if (resolvedPp) ppNumber = resolvedPp;
@@ -441,6 +461,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
           status: finalStatus,
           accurateCustomerNo: selectedAccurateCustomer?.no || '',
           accurateSynced,
+          ...(accurateSynced ? { accurateDocId, accuratePayload: JSON.parse(JSON.stringify(savedPayload ?? {})) } : {}),
           createdByUid: user.uid,
           createdByName: user.displayName,
           reviewedByUid: '',
