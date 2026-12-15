@@ -12,6 +12,7 @@ export interface KodeBarang {
 export interface KodeAccurate {
   jasa: Record<string, KodeBarang>; // kunci = label kerusakan di DAMAGE_PRESETS
   qc?: KodeBarang; // JASA QC MFLASH CARE
+  bundling?: Record<string, KodeBarang>; // kunci = ProdukBundling (lihat bundling.ts)
 }
 
 export const KODE_DOC = { koleksi: 'settings', id: 'kodeAccurate' } as const;
@@ -24,7 +25,7 @@ export function useKodeAccurate(): KodeAccurate {
         doc(db, KODE_DOC.koleksi, KODE_DOC.id),
         (snap) => {
           const d = snap.data() as Partial<KodeAccurate> | undefined;
-          setVal({ jasa: d?.jasa ?? {}, qc: d?.qc });
+          setVal({ jasa: d?.jasa ?? {}, qc: d?.qc, bundling: d?.bundling ?? {} });
         },
         () => setVal({ jasa: {} })
       ),

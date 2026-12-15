@@ -123,6 +123,7 @@ export default function KodeJasaPanel() {
       await setDoc(doc(db, KODE_DOC.koleksi, KODE_DOC.id), {
         jasa,
         ...(qcK ? { qc: qcK } : {}),
+        bundling: tersimpan.bundling ?? {},
         updatedAt: serverTimestamp(),
       });
       setPesan({ ok: true, text: 'Kode jasa Accurate tersimpan.' });

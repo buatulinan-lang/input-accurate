@@ -14,6 +14,7 @@ import { DEFAULT_19_BRANCHES, formatDateTime, makeEmptyStockMap } from '../const
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import type { AccurateSecretRecord, UserProfile } from '../types';
 import KodeJasaPanel from './KodeJasaPanel';
+import KodeBundlingPanel from './KodeBundlingPanel';
 
 interface Props {
   currentUser: UserProfile;
@@ -844,6 +845,7 @@ export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets }) =
 
       <div className="mt-6">
         <KodeJasaPanel />
+        <KodeBundlingPanel />
       </div>
     </div>
   );

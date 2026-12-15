@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { PRODUK_BUNDLING, hargaBaris, tierUntuk, type ProdukBundling } from '../bundling';
 import {
   AlertCircle,
   Check,
@@ -77,6 +78,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
   const [dpAmount, setDpAmount] = useState('0');
   const [accessories, setAccessories] = useState<string[]>(['Unit saja']);
   const [scannedSkus, setScannedSkus] = useState<string[]>([]);
+  const [pilihBundling, setPilihBundling] = useState<ProdukBundling[]>([]);
   const [scanInput, setScanInput] = useState('');
   const [cariSemua, setCariSemua] = useState(false);
   const [notes, setNotes] = useState('');
@@ -204,8 +206,23 @@ export const ServiceCalculatorView: React.FC<Props> = ({
     }
 
     const qcFee = Math.max(0, rawQc - benefitDiscount);
-    const totalAmount = serviceFee + qcFee + partsTotal + bundlingTotal + benefitDiscount;
+    // Bundling SOP: paket & up harga ditentukan dari nilai nota sebelum bundling
+    const nilaiSebelumBundling = serviceFee + qcFee + partsTotal + bundlingTotal + benefitDiscount;
+    const tier = tierUntuk(nilaiSebelumBundling);
+    const produkBundling: ProdukBundling[] = tier
+      ? tier.slot.map((opsi, i) => (pilihBundling[i] && opsi.includes(pilihBundling[i]) ? pilihBundling[i] : opsi[0]))
+      : [];
+    const hargaBundling = tier ? hargaBaris(tier, produkBundling) : [];
+    const upBundling = tier?.up ?? 0;
+    if (tier) hasBundling = true;
+    bundlingTotal += upBundling;
+    const totalAmount = nilaiSebelumBundling + upBundling;
     return {
+      nilaiSebelumBundling,
+      tier,
+      produkBundling,
+      hargaBundling,
+      upBundling,
       serviceFee,
       rawQc,
       qcFee,
@@ -216,7 +233,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
       hasSparepart,
       hasBundling,
     };
-  }, [activePreset, scannedSkus, inventory, category]);
+  }, [activePreset, scannedSkus, inventory, category, pilihBundling]);
 
   const sopChecks = useMemo(() => {
     const cleanHp = customerPhone.replace(/\D/g, '');
@@ -236,6 +253,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
       if (tab === 'NEW_PP') checks.push([Boolean(selectedAccurateCustomer), 'Customer dipilih dari daftar pelanggan Accurate']);
       if (calc.serviceFee > 0) checks.push([Boolean(kodeAcc.jasa[activePreset.label]), `Kode jasa Accurate untuk ${activePreset.label} sudah diatur`]);
       if (calc.qcFee > 0) checks.push([Boolean(kodeAcc.qc), 'Kode JASA QC MFLASH CARE Accurate sudah diatur']);
+      if (calc.tier) checks.push([calc.produkBundling.every((p) => kodeAcc.bundling?.[p]?.kode), 'Kode barang bundling Accurate sudah diatur']);
     }
     if (needFakturChecks) {
       if (activePreset.requiresPart) {
@@ -326,6 +344,11 @@ export const ServiceCalculatorView: React.FC<Props> = ({
       if (!item) continue;
       list.push({ kode: item.sku, nama: item.name, harga: item.price });
     }
+    calc.produkBundling.forEach((p, i) => {
+      const k = kodeAcc.bundling?.[p];
+      if (!k?.kode) throw new Error(`Kode barang bundling "${PRODUK_BUNDLING[p].nama}" belum diatur (menu Secret Key & Token → Barang Bundling SOP).`);
+      list.push({ kode: k.kode, nama: k.nama, harga: calc.hargaBundling[i] });
+    });
     return list;
   }
 
@@ -514,6 +537,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
       setCustomerPhone('');
       setUnitModel('');
       setScannedSkus([]);
+      setPilihBundling([]);
       setNotes('');
       setDpAmount('0');
       setSelectedAccurateCustomer(null);
@@ -1099,6 +1123,41 @@ export const ServiceCalculatorView: React.FC<Props> = ({
                       </tr>
                     );
                   })}
+                  {calc.tier && (
+                    <tr className="bg-slate-50">
+                      <td className="py-2.5 px-2" colSpan={3}>
+                        <div className="text-xs font-semibold text-slate-900">
+                          Bundling SOP · nota {formatRp(calc.nilaiSebelumBundling)} → +{formatRp(calc.upBundling)}
+                        </div>
+                        <div className="mt-2 space-y-1.5">
+                          {calc.tier.slot.map((opsi, i) => (
+                            <div key={i} className="flex items-center justify-between gap-2">
+                              {opsi.length > 1 ? (
+                                <select
+                                  value={calc.produkBundling[i]}
+                                  onChange={(e) =>
+                                    setPilihBundling((prev) => {
+                                      const n = [...calc.produkBundling];
+                                      n[i] = e.target.value as ProdukBundling;
+                                      return n.length ? n : prev;
+                                    })
+                                  }
+                                  className="h-8 flex-1 rounded-lg border border-slate-300 px-2 text-xs bg-white"
+                                >
+                                  {opsi.map((p) => (
+                                    <option key={p} value={p}>{PRODUK_BUNDLING[p].nama}</option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <span className="text-xs text-slate-800">{PRODUK_BUNDLING[calc.produkBundling[i]].nama}</span>
+                              )}
+                              <span className="font-mono tabular-nums text-xs whitespace-nowrap">{formatRp(calc.hargaBundling[i])}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
                 <tfoot>
                   <tr className="border-t-2 border-slate-200 font-bold text-base">
