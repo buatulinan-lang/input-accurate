@@ -97,10 +97,11 @@ export async function callInaccApi<T = Record<string, unknown>>(
   return payload as T;
 }
 
-export async function searchAccurateCustomers(q: string): Promise<AccurateCustomer[]> {
+export async function searchAccurateCustomers(q: string, cabang?: string): Promise<AccurateCustomer[]> {
   const trimmed = q.trim();
   if (trimmed.length < 2) return [];
-  const res = await callInaccApi<{ hasil?: AccurateCustomer[] }>('cari_pelanggan', { q: trimmed });
+  // cabang = database Accurate tujuan (pelanggan tiap database berbeda); server hanya mengizinkan superadmin memilih cabang lain
+  const res = await callInaccApi<{ hasil?: AccurateCustomer[] }>('cari_pelanggan', { q: trimmed, ...(cabang ? { cabang } : {}) });
   return Array.isArray(res.hasil) ? res.hasil : [];
 }
 

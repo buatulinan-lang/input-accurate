@@ -22,7 +22,7 @@ import {
   WORK_STATUSES,
 } from '../constants';
 import { formatDbError, patchRecord, upsertRecord } from '../dbClient';
-import { useKodeAccurate } from '../kodeAccurate';
+import { cariJasaDiCabang, useJasaCabang, useKodeAccurate } from '../kodeAccurate';
 import {
   callInaccApi,
   isInaccApiConfigured,
@@ -115,6 +115,10 @@ export const ServiceCalculatorView: React.FC<Props> = ({
   // Accurate Online live customer search & sync via inacc-api
   const accurateAvailable = isInaccApiConfigured();
   const kodeAcc = useKodeAccurate();
+  // kode jasa tiap database Accurate berbeda → daftar jasa dibaca dari database cabang yang dipilih
+  const jasaCabang = useJasaCabang(branch);
+  const jasaAcc = cariJasaDiCabang(kodeAcc.jasa[damageType], jasaCabang.daftar);
+  const qcAcc = cariJasaDiCabang(kodeAcc.qc, jasaCabang.daftar);
   const [accurateQuery, setAccurateQuery] = useState('');
   const [accurateSearching, setAccurateSearching] = useState(false);
   const [accurateResults, setAccurateResults] = useState<AccurateCustomer[]>([]);
@@ -141,7 +145,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
       setAccurateSearching(true);
       setAccurateSearchErr(null);
       try {
-        const list = await searchAccurateCustomers(q);
+        const list = await searchAccurateCustomers(q, branch);
         if (!cancelled) setAccurateResults(list);
       } catch (err) {
         if (!cancelled) {
@@ -159,7 +163,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [accurateAvailable, tab, accurateQuery, selectedAccurateCustomer]);
+  }, [accurateAvailable, tab, accurateQuery, selectedAccurateCustomer, branch]);
 
   const openPps = useMemo(
     () => serviceOrders.filter((s) => s.status === 'OPEN_PP' || s.status === 'REJECTED'),
@@ -318,8 +322,14 @@ export const ServiceCalculatorView: React.FC<Props> = ({
       (tab === 'NEW_PP' || Boolean(serviceOrders.find((o) => o.id === selectedPpId)?.accurateSynced));
     if (kirimAcc) {
       if (tab === 'NEW_PP') checks.push([Boolean(selectedAccurateCustomer), 'Customer dipilih dari daftar pelanggan Accurate']);
-      if (calc.serviceFee > 0) checks.push([Boolean(kodeAcc.jasa[activePreset.label]), `Kode jasa Accurate untuk ${activePreset.label} sudah diatur`]);
-      if (calc.qcFee > 0) checks.push([Boolean(kodeAcc.qc), 'Kode JASA QC MFLASH CARE Accurate sudah diatur']);
+      if (calc.serviceFee > 0)
+        checks.push([
+          Boolean(jasaAcc),
+          kodeAcc.jasa[activePreset.label]
+            ? `Jasa "${kodeAcc.jasa[activePreset.label].nama}" ada di Accurate cabang ${branch}`
+            : `Jasa Accurate untuk ${activePreset.label} sudah diatur`,
+        ]);
+      if (calc.qcFee > 0) checks.push([Boolean(qcAcc), `JASA QC MFLASH CARE ada di Accurate cabang ${branch}`]);
       if (calc.tier) checks.push([infoBundling.every((b) => b.stok > 0 || b.ganti), 'Stok barang bundling ada (atau sudah dipilih pengganti)']);
     }
     if (needFakturChecks) {
@@ -352,6 +362,9 @@ export const ServiceCalculatorView: React.FC<Props> = ({
     selectedAccurateCustomer,
     kodeAcc,
     infoBundling,
+    jasaAcc,
+    qcAcc,
+    branch,
     serviceOrders,
     selectedPpId,
   ]);
@@ -399,14 +412,14 @@ export const ServiceCalculatorView: React.FC<Props> = ({
   // sparepart/aksesoris memakai kode barang Accurate hasil scan.
   function buildAccurateItemsList(): Array<{ kode: string; nama: string; harga: number }> {
     const list: Array<{ kode: string; nama: string; harga: number }> = [];
-    const jasa = kodeAcc.jasa[activePreset.label];
+    // kode jasa & QC diambil dari database Accurate cabang tujuan (dicocokkan dari nama jasa)
     if (calc.serviceFee > 0) {
-      if (!jasa) throw new Error(`Kode jasa Accurate untuk "${activePreset.label}" belum diatur (menu Secret Key & Token → Kode Jasa Accurate).`);
-      list.push({ kode: jasa.kode, nama: jasa.nama, harga: calc.serviceFee });
+      if (!jasaAcc) throw new Error(`Jasa untuk "${activePreset.label}" tidak ditemukan di Accurate cabang ${branch} (menu Secret Key & Token → Kode Jasa Accurate).`);
+      list.push({ kode: jasaAcc.no, nama: jasaAcc.name, harga: calc.serviceFee });
     }
     if (calc.qcFee > 0) {
-      if (!kodeAcc.qc) throw new Error('Kode JASA QC MFLASH CARE belum diatur (menu Secret Key & Token → Kode Jasa Accurate).');
-      list.push({ kode: kodeAcc.qc.kode, nama: kodeAcc.qc.nama, harga: calc.qcFee });
+      if (!qcAcc) throw new Error(`JASA QC MFLASH CARE tidak ditemukan di Accurate cabang ${branch}.`);
+      list.push({ kode: qcAcc.no, nama: qcAcc.name, harga: calc.qcFee });
     }
     for (const sku of scannedSkus) {
       const item = inventory.find((i) => i.sku === sku);
@@ -502,6 +515,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
         if (accurateAvailable && sendToAccurate && selectedAccurateCustomer) {
           const aksi = submitMode === 'PENDING_SL' ? 'buat_pp_faktur' : 'buat_pp';
           const accuratePayload = {
+            cabang: branch, // database Accurate tujuan
             pelanggan: {
               no: selectedAccurateCustomer.no,
               nama: selectedAccurateCustomer.nama,
@@ -861,7 +875,11 @@ export const ServiceCalculatorView: React.FC<Props> = ({
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">Cabang</label>
                   <select
                     value={branch}
-                    onChange={(e) => setBranch(e.target.value as BranchName)}
+                    onChange={(e) => {
+                      setBranch(e.target.value as BranchName);
+                      setSelectedAccurateCustomer(null); // pelanggan tiap database Accurate berbeda
+                      setPengganti({});
+                    }}
                     disabled={tab === 'CONTINUE_PP'}
                     className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm bg-white disabled:bg-slate-50"
                   >

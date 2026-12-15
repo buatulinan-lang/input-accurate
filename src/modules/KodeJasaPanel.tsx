@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { doc, panggilServer, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
-import { DAMAGE_PRESETS } from '../constants';
-import { KODE_DOC, useKodeAccurate, type KodeBarang } from '../kodeAccurate';
+import { BRANCHES, DAMAGE_PRESETS } from '../constants';
+import { KODE_DOC, muatJasaCabang, useKodeAccurate, type KodeBarang } from '../kodeAccurate';
 
 interface JasaAccurate {
   no: string;
@@ -22,6 +22,8 @@ export default function KodeJasaPanel() {
   const [menyimpan, setMenyimpan] = useState(false);
   const [pesan, setPesan] = useState<{ ok?: boolean; text: string } | null>(null);
   const [membuat, setMembuat] = useState(false);
+  // database Accurate sumber daftar jasa (yang disimpan NAMA jasanya; kodenya dicari ulang per cabang saat input)
+  const [cabangSumber, setCabangSumber] = useState<string>('Data Lama');
 
   // Membuat barang jasa yang belum ada, HANYA di database uji "Data Lama", lalu memasangkannya otomatis
   async function buatJasaUji() {
@@ -72,27 +74,15 @@ export default function KodeJasaPanel() {
     setQc(tersimpan.qc?.kode ?? '');
   }, [tersimpan]);
 
-  async function muatDaftar() {
+  async function muatDaftar(segarkan = true) {
     setMemuat(true);
     setGalat(null);
     try {
-      const semua: JasaAccurate[] = [];
-      for (let page = 1; page <= 5; page++) {
-        const j = (await panggilServer('contoh_barang', {
-          n: 100,
-          filter: [
-            ['filter.itemType.op', 'EQUAL'],
-            ['filter.itemType.val[0]', 'SERVICE'],
-            ['sp.page', String(page)],
-          ],
-        })) as { d?: JasaAccurate[]; sp?: { pageCount?: number } };
-        semua.push(...(j.d ?? []));
-        if (!j.sp?.pageCount || page >= j.sp.pageCount) break;
-      }
-      semua.sort((a, b) => a.name.localeCompare(b.name));
+      const semua = (await muatJasaCabang(cabangSumber, segarkan)).map((x) => ({ no: x.no, name: x.name, unitPrice: x.unitPrice }));
       setDaftar(semua);
-      if (!semua.length) setGalat('Tidak ada barang bertipe Jasa di database Accurate ini.');
+      if (!semua.length) setGalat(`Tidak ada barang bertipe Jasa di database Accurate cabang ${cabangSumber}.`);
     } catch (e) {
+      setDaftar([]);
       setGalat(e instanceof Error ? e.message : 'Gagal membaca daftar jasa dari Accurate.');
     } finally {
       setMemuat(false);
@@ -100,8 +90,9 @@ export default function KodeJasaPanel() {
   }
 
   useEffect(() => {
-    muatDaftar();
-  }, []);
+    muatDaftar(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cabangSumber]);
 
   const cari = (kode: string): KodeBarang | undefined => {
     if (!kode) return undefined;
@@ -154,9 +145,22 @@ export default function KodeJasaPanel() {
         <div>
           <h3 className="text-sm font-bold text-slate-900">Kode Jasa Accurate</h3>
           <p className="text-xs text-slate-500 mt-1">
-            Pilih barang jasa di Accurate untuk tiap jenis kerusakan dan JASA QC MFLASH CARE. Tanpa kode yang benar,
-            Accurate menolak Pengiriman Pesanan. Daftar dibaca dari database Accurate (hanya baca).
+            Pilih barang jasa untuk tiap jenis kerusakan dan JASA QC MFLASH CARE. Yang disimpan adalah <b>nama jasanya</b>;
+            saat input, kodenya dicari otomatis di database Accurate cabang masing-masing (kode tiap database berbeda),
+            jadi nama jasa harus sama di semua database. Daftar dibaca dari database yang dipilih (hanya baca).
           </p>
+          <label className="mt-2 inline-flex items-center gap-2 text-xs text-slate-700">
+            Ambil daftar dari database cabang
+            <select
+              value={cabangSumber}
+              onChange={(e) => setCabangSumber(e.target.value)}
+              className="h-8 rounded-lg border border-slate-300 px-2 text-xs bg-white"
+            >
+              {BRANCHES.map((b) => (
+                <option key={b} value={b}>{b}</option>
+              ))}
+            </select>
+          </label>
         </div>
         <span className={`text-xs font-semibold ${belum ? 'text-red-700' : 'text-emerald-700'}`}>
           {belum ? `${belum} belum diatur` : 'Lengkap'}
@@ -206,7 +210,7 @@ export default function KodeJasaPanel() {
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
-          onClick={muatDaftar}
+          onClick={() => muatDaftar(true)}
           disabled={memuat}
           className="h-10 px-4 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 disabled:opacity-50"
         >
