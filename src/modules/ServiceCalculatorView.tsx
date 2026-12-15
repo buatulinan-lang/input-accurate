@@ -79,6 +79,8 @@ export const ServiceCalculatorView: React.FC<Props> = ({
   const [accessories, setAccessories] = useState<string[]>(['Unit saja']);
   const [scannedSkus, setScannedSkus] = useState<string[]>([]);
   const [pilihBundling, setPilihBundling] = useState<ProdukBundling[]>([]);
+  // Harga jasa boleh diketik manual, tapi tidak boleh di bawah harga kalkulator ('' = pakai harga kalkulator)
+  const [jasaManual, setJasaManual] = useState('');
   const [scanInput, setScanInput] = useState('');
   const [cariSemua, setCariSemua] = useState(false);
   const [notes, setNotes] = useState('');
@@ -178,8 +180,10 @@ export const ServiceCalculatorView: React.FC<Props> = ({
 
 
   const calc = useMemo(() => {
-    const serviceFee = activePreset.fee;
-    const rawQc = calcQcFee(activePreset);
+    const jasaMinimal = activePreset.fee;
+    const serviceFee = jasaManual.trim() === '' ? jasaMinimal : Math.max(0, Math.round(Number(jasaManual) || 0));
+    const jasaKurang = serviceFee < jasaMinimal;
+    const rawQc = calcQcFee({ ...activePreset, fee: serviceFee });
     let partsTotal = 0;
     let bundlingTotal = 0;
     let benefitDiscount = 0;
@@ -224,6 +228,8 @@ export const ServiceCalculatorView: React.FC<Props> = ({
       hargaBundling,
       upBundling,
       serviceFee,
+      jasaMinimal,
+      jasaKurang,
       rawQc,
       qcFee,
       partsTotal,
@@ -233,7 +239,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
       hasSparepart,
       hasBundling,
     };
-  }, [activePreset, scannedSkus, inventory, category, pilihBundling]);
+  }, [activePreset, scannedSkus, inventory, category, pilihBundling, jasaManual]);
 
   const sopChecks = useMemo(() => {
     const cleanHp = customerPhone.replace(/\D/g, '');
@@ -245,6 +251,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
       [Boolean(technicianName), 'Teknisi penanggung jawab dipilih'],
       [Boolean(dueDate), 'Due date pengerjaan terisi'],
       [accessories.length > 0, 'Kelengkapan unit dipilih'],
+      [!calc.jasaKurang, `Harga jasa minimal ${formatRp(calc.jasaMinimal)} (sesuai kalkulator)`],
     ];
     const kirimAcc =
       accurateAvailable && sendToAccurate &&
@@ -316,6 +323,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
     setUnitModel(order.unitModel);
     setCategory(order.category);
     setDamageType(order.damageType);
+    setJasaManual(order.serviceFee ? String(order.serviceFee) : '');
     setTechnicianName(order.technicianName);
     setWorkStatus(order.workStatus);
     setDueDate(order.dueDate);
@@ -538,6 +546,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
       setUnitModel('');
       setScannedSkus([]);
       setPilihBundling([]);
+      setJasaManual('');
       setNotes('');
       setDpAmount('0');
       setSelectedAccurateCustomer(null);
@@ -926,7 +935,10 @@ export const ServiceCalculatorView: React.FC<Props> = ({
                     <button
                       key={d.label}
                       type="button"
-                      onClick={() => setDamageType(d.label)}
+                      onClick={() => {
+                        setDamageType(d.label);
+                        setJasaManual('');
+                      }}
                       className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
                         damageType === d.label
                           ? 'bg-slate-900 text-white border-slate-900'
@@ -1078,9 +1090,28 @@ export const ServiceCalculatorView: React.FC<Props> = ({
                 <tbody className="divide-y divide-slate-200/80">
                   <tr>
                     <td className="py-2.5 font-semibold text-slate-900">{activePreset.jasaName}</td>
-                    <td className="py-2.5 text-xs text-slate-500">Kalkulator MFlash · Terkunci</td>
-                    <td className="py-2.5 text-right font-mono tabular-nums">
-                      {formatRp(calc.serviceFee)}
+                    <td className="py-2.5 text-xs text-slate-500">
+                      Bisa diubah · minimal {formatRp(calc.jasaMinimal)}
+                      {calc.jasaKurang && (
+                        <div className="text-red-700 font-semibold">Di bawah harga kalkulator</div>
+                      )}
+                    </td>
+                    <td className="py-2.5 text-right">
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min={calc.jasaMinimal}
+                        step={1000}
+                        value={jasaManual === '' ? String(calc.jasaMinimal) : jasaManual}
+                        onChange={(e) => setJasaManual(e.target.value.replace(/[^\d]/g, ''))}
+                        onBlur={() => {
+                          if (jasaManual !== '' && Number(jasaManual) === calc.jasaMinimal) setJasaManual('');
+                        }}
+                        aria-label="Harga jasa"
+                        className={`w-32 h-9 rounded-lg border px-2 text-right font-mono tabular-nums text-sm ${
+                          calc.jasaKurang ? 'border-red-400 bg-red-50' : 'border-slate-300'
+                        }`}
+                      />
                     </td>
                   </tr>
                   {calc.rawQc > 0 && (
