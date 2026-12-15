@@ -2,14 +2,18 @@
 // Nilai nota = total sebelum bundling. Up harga = tambahan harga bundling yang masuk ke nota.
 export type ProdukBundling = 'AJ3D' | 'CJ4P' | 'CB2E' | 'EJ4V' | 'QUANTUM' | 'FIRDAUS';
 
-export const PRODUK_BUNDLING: Record<ProdukBundling, { nama: string; namaAccurate: string; hargaTetap?: number }> = {
-  AJ3D: { nama: 'LUNA adapter cable micro 1 port 1.5A AJ-3D', namaAccurate: 'LUNA ADAPTER CABLE MICRO 1 PORT 1.5A AJ-3D' },
-  CJ4P: { nama: 'LUNA Type-C CJ4P 3A', namaAccurate: 'LUNA KABEL DATA TYPE-C CJ4P 3A' },
-  CB2E: { nama: 'LUNA Lightning CB-2E', namaAccurate: 'LUNA KABEL DATA LIGHTNING CB-2E' },
-  EJ4V: { nama: 'LUNA earphone EJ-4V', namaAccurate: 'LUNA EARPHONE EJ-4V' },
-  QUANTUM: { nama: 'Umair Quantum', namaAccurate: 'UMAIR QUANTUM 30ML', hargaTetap: 80000 },
-  FIRDAUS: { nama: 'Umair Firdaus', namaAccurate: 'UMAIR FIRDAUS 30ML', hargaTetap: 200000 },
+// Satu produk punya kode barang berbeda di tiap database Accurate cabang, jadi barang dicocokkan dari NAMA
+// (semua pola harus cocok). Kode yang dikirim ke Accurate = kode milik database cabang itu (hasil sinkron stok).
+export const PRODUK_BUNDLING: Record<ProdukBundling, { nama: string; cocok: RegExp[]; hargaTetap?: number }> = {
+  AJ3D: { nama: 'LUNA adapter cable micro 1 port 1.5A AJ-3D', cocok: [/\bLUNA\b/i, /\bAJ-?3D\b/i] },
+  CJ4P: { nama: 'LUNA Type-C CJ4P 3A', cocok: [/\bLUNA\b/i, /\bCJ-?4P\b/i] },
+  CB2E: { nama: 'LUNA Lightning CB-2E', cocok: [/\bLUNA\b/i, /LIGHTNING/i, /\bCB-?2E\b/i] },
+  EJ4V: { nama: 'LUNA earphone EJ-4V', cocok: [/\bLUNA\b/i, /\bEJ-?4V\b/i] },
+  QUANTUM: { nama: 'Umair Quantum', cocok: [/\bUMAIR\b/i, /\bQUANTUM\b/i], hargaTetap: 80000 },
+  FIRDAUS: { nama: 'Umair Firdaus', cocok: [/\bUMAIR\b/i, /\bFIRDAUS\b/i], hargaTetap: 200000 },
 };
+
+export const cocokProduk = (p: ProdukBundling, namaBarang: string) => PRODUK_BUNDLING[p].cocok.every((r) => r.test(namaBarang));
 
 // Satu slot = satu pcs barang; isinya pilihan produk yang boleh dipakai.
 export interface TierBundling {

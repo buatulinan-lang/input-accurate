@@ -1228,6 +1228,7 @@ export function App() {
             <AccurateSecretsView
               currentUser={profile}
               secrets={accurateSecrets}
+              inventory={inventory}
             />
           )}
         </main>

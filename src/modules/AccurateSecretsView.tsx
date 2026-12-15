@@ -35,13 +35,14 @@ import {
 } from '../accurateSync';
 import { DEFAULT_19_BRANCHES, formatDateTime } from '../constants';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import type { AccurateSecretRecord, UserProfile } from '../types';
+import type { AccurateSecretRecord, InventoryItem, UserProfile } from '../types';
 import KodeJasaPanel from './KodeJasaPanel';
 import KodeBundlingPanel from './KodeBundlingPanel';
 
 interface Props {
   currentUser: UserProfile;
   secrets: AccurateSecretRecord[];
+  inventory?: InventoryItem[];
 }
 
 interface BranchSlotItem {
@@ -59,7 +60,7 @@ interface BranchDraft {
   active: boolean;
 }
 
-export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets }) => {
+export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets, inventory = [] }) => {
   const secretBySlot = useMemo(() => {
     const map: Record<string, AccurateSecretRecord> = {};
     for (const s of secrets) {
@@ -1795,7 +1796,7 @@ export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets }) =
 
       <div className="mt-6">
         <KodeJasaPanel />
-        <KodeBundlingPanel />
+        <KodeBundlingPanel inventory={inventory} />
       </div>
     </div>
   );

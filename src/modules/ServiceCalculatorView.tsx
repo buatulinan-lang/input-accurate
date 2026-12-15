@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { PRODUK_BUNDLING, hargaBaris, tierUntuk, type ProdukBundling } from '../bundling';
+import { PRODUK_BUNDLING, cocokProduk, hargaBaris, tierUntuk, type ProdukBundling } from '../bundling';
 import {
   AlertCircle,
   Check,
@@ -269,10 +269,17 @@ export const ServiceCalculatorView: React.FC<Props> = ({
   const infoBundling = useMemo(
     () =>
       calc.produkBundling.map((p, i) => {
-        const kode = kodeAcc.bundling?.[p]?.kode ?? '';
-        const item = kode ? inventory.find((x) => x.sku === kode) : undefined;
-        const stok = stokDi(item, branch);
-        const refHarga = item && item.price > 0 ? item.price : calc.hargaBundling[i];
+        // barang dicari dari nama di stok cabang ini (kode tiap database Accurate berbeda); ambil yang stoknya terbanyak
+        const cocok = inventory
+          .filter((x) => x.active !== false && cocokProduk(p, x.name))
+          .sort((a, b) => stokDi(b, branch) - stokDi(a, branch));
+        const item = cocok[0] && stokDi(cocok[0], branch) > 0 ? cocok[0] : undefined;
+        const kode = item?.sku ?? '';
+        // slot yang memakai produk sama (mis. 2 pcs EJ-4V) butuh stok sebanyak itu
+        const ke = calc.produkBundling.slice(0, i + 1).filter((x) => x === p).length;
+        const stok = item && stokDi(item, branch) >= ke ? stokDi(item, branch) : 0;
+        const contohHarga = cocok.find((x) => x.price > 0)?.price;
+        const refHarga = item && item.price > 0 ? item.price : contohHarga ?? calc.hargaBundling[i];
         const kunci = `${i}-${p}`;
         const kandidat = stok > 0
           ? []
@@ -291,7 +298,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
         const ganti = stok > 0 ? undefined : kandidat.find((x) => x.sku === pengganti[kunci]);
         return { produk: p, kunci, kode, item, stok, refHarga, kandidat, ganti };
       }),
-    [calc.produkBundling, calc.hargaBundling, kodeAcc.bundling, inventory, branch, pengganti]
+    [calc.produkBundling, calc.hargaBundling, inventory, branch, pengganti]
   );
 
   const sopChecks = useMemo(() => {
@@ -313,7 +320,6 @@ export const ServiceCalculatorView: React.FC<Props> = ({
       if (tab === 'NEW_PP') checks.push([Boolean(selectedAccurateCustomer), 'Customer dipilih dari daftar pelanggan Accurate']);
       if (calc.serviceFee > 0) checks.push([Boolean(kodeAcc.jasa[activePreset.label]), `Kode jasa Accurate untuk ${activePreset.label} sudah diatur`]);
       if (calc.qcFee > 0) checks.push([Boolean(kodeAcc.qc), 'Kode JASA QC MFLASH CARE Accurate sudah diatur']);
-      if (calc.tier) checks.push([calc.produkBundling.every((p) => kodeAcc.bundling?.[p]?.kode), 'Kode barang bundling Accurate sudah diatur']);
       if (calc.tier) checks.push([infoBundling.every((b) => b.stok > 0 || b.ganti), 'Stok barang bundling ada (atau sudah dipilih pengganti)']);
     }
     if (needFakturChecks) {
@@ -408,11 +414,11 @@ export const ServiceCalculatorView: React.FC<Props> = ({
       list.push({ kode: item.sku, nama: item.name, harga: item.price });
     }
     calc.produkBundling.forEach((p, i) => {
-      const k = kodeAcc.bundling?.[p];
-      if (!k?.kode) throw new Error(`Kode barang bundling "${PRODUK_BUNDLING[p].nama}" belum diatur (menu Secret Key & Token → Barang Bundling SOP).`);
-      // stok kosong → pakai aksesoris pengganti (harga di nota tetap harga bundling)
-      const g = infoBundling[i]?.ganti;
-      list.push(g ? { kode: g.sku, nama: g.name, harga: calc.hargaBundling[i] } : { kode: k.kode, nama: k.nama, harga: calc.hargaBundling[i] });
+      // kode = barang di database cabang ini; stok kosong → aksesoris pengganti (harga di nota tetap harga bundling)
+      const b = infoBundling[i];
+      const pakai = b?.stok > 0 ? b.item : b?.ganti;
+      if (!pakai) throw new Error(`Stok "${PRODUK_BUNDLING[p].nama}" di cabang ${branch} kosong — pilih aksesoris pengganti dulu.`);
+      list.push({ kode: pakai.sku, nama: pakai.name, harga: calc.hargaBundling[i] });
     });
     return list;
   }
@@ -1243,7 +1249,12 @@ export const ServiceCalculatorView: React.FC<Props> = ({
                               )}
                               <span className="font-mono tabular-nums text-xs whitespace-nowrap">{formatRp(calc.hargaBundling[i])}</span>
                             </div>
-                            {infoBundling[i] && infoBundling[i].kode && infoBundling[i].stok <= 0 && (
+                            {infoBundling[i] && infoBundling[i].stok > 0 && infoBundling[i].item && (
+                              <div className="ml-2 mb-1 text-[11px] text-slate-500">
+                                {infoBundling[i].item!.name} · kode {infoBundling[i].kode} · stok {branch} {infoBundling[i].stok}
+                              </div>
+                            )}
+                            {infoBundling[i] && infoBundling[i].stok <= 0 && (
                               <div className="ml-2 mb-1 space-y-1">
                                 <div className="text-[11px] text-amber-700">
                                   Stok {branch} kosong — pilih aksesoris pengganti (harga {formatRp(infoBundling[i].refHarga - SELISIH_PENGGANTI)}–{formatRp(infoBundling[i].refHarga + SELISIH_PENGGANTI)})
