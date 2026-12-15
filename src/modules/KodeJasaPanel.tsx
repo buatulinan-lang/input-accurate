@@ -21,6 +21,51 @@ export default function KodeJasaPanel() {
   const [qc, setQc] = useState('');
   const [menyimpan, setMenyimpan] = useState(false);
   const [pesan, setPesan] = useState<{ ok?: boolean; text: string } | null>(null);
+  const [membuat, setMembuat] = useState(false);
+
+  // Membuat barang jasa yang belum ada, HANYA di database uji "Data Lama", lalu memasangkannya otomatis
+  async function buatJasaUji() {
+    const perlu: Array<{ label: string; name: string; harga: number }> = [];
+    for (const p of DAMAGE_PRESETS) {
+      if (pilihan[p.label]) continue;
+      perlu.push({ label: p.label, name: p.jasaName.toUpperCase(), harga: p.fee });
+    }
+    if (!qc) perlu.push({ label: '__QC__', name: 'JASA QC MFLASH CARE', harga: 0 });
+    if (!perlu.length) {
+      setPesan({ ok: true, text: 'Semua kerusakan dan JASA QC sudah punya kode.' });
+      return;
+    }
+    if (!window.confirm(`Buat ${perlu.length} barang jasa baru di database Accurate uji "Data Lama"?\n\n${perlu.map((x) => '• ' + x.name).join('\n')}`)) return;
+    setMembuat(true);
+    setPesan(null);
+    try {
+      const j = (await panggilServer('buat_jasa_uji', { items: perlu.map((x) => ({ name: x.name, harga: x.harga })) })) as {
+        hasil: Array<{ name: string; no: string; status: string }>;
+      };
+      const baru = { ...pilihan };
+      let qcBaru = qc;
+      for (const x of perlu) {
+        const h = j.hasil.find((r) => r.name === x.name);
+        if (!h?.no) continue;
+        if (x.label === '__QC__') qcBaru = h.no;
+        else baru[x.label] = h.no;
+      }
+      setPilihan(baru);
+      setQc(qcBaru);
+      await muatDaftar();
+      const gagal = j.hasil.filter((r) => !r.no);
+      setPesan({
+        ok: gagal.length === 0,
+        text:
+          `${j.hasil.filter((r) => r.status === 'dibuat').length} jasa dibuat, ${j.hasil.filter((r) => r.status === 'sudah ada').length} sudah ada.` +
+          (gagal.length ? ` Ditolak: ${gagal.map((g) => `${g.name} (${g.status})`).join('; ')}` : ' Periksa pilihan lalu tekan Simpan kode jasa.'),
+      });
+    } catch (e) {
+      setPesan({ text: e instanceof Error ? e.message : 'Gagal membuat jasa di Accurate.' });
+    } finally {
+      setMembuat(false);
+    }
+  }
 
   useEffect(() => {
     setPilihan(Object.fromEntries(Object.entries(tersimpan.jasa).map(([k, v]) => [k, v.kode])));
@@ -157,7 +202,7 @@ export default function KodeJasaPanel() {
         </div>
       )}
 
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <button
           type="button"
           onClick={muatDaftar}
@@ -165,6 +210,15 @@ export default function KodeJasaPanel() {
           className="h-10 px-4 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 disabled:opacity-50"
         >
           {memuat ? 'Memuat daftar jasa…' : 'Muat ulang daftar jasa'}
+        </button>
+        <button
+          type="button"
+          onClick={buatJasaUji}
+          disabled={membuat || memuat}
+          className="h-10 px-4 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 disabled:opacity-50"
+          title="Hanya untuk database uji Data Lama"
+        >
+          {membuat ? 'Membuat jasa…' : 'Buat jasa yang belum ada (Data Lama)'}
         </button>
         <button
           type="button"

@@ -78,6 +78,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
   const [accessories, setAccessories] = useState<string[]>(['Unit saja']);
   const [scannedSkus, setScannedSkus] = useState<string[]>([]);
   const [scanInput, setScanInput] = useState('');
+  const [cariSemua, setCariSemua] = useState(false);
   const [notes, setNotes] = useState('');
 
   const [saving, setSaving] = useState(false);
@@ -143,6 +144,36 @@ export const ServiceCalculatorView: React.FC<Props> = ({
   }, [staffProfiles]);
 
   const activePreset = DAMAGE_PRESETS.find((d) => d.label === damageType) || DAMAGE_PRESETS[0];
+
+  // Kata kunci nama barang per jenis kerusakan (nama barang di Accurate, mis. "LCD IPH 13", "BATRE ...", "FLCRG ...")
+  const KATA_KERUSAKAN: Record<string, RegExp> = {
+    'LCD': /\bLCD\b/i,
+    'Baterai': /\bBAT(T)?(RE|ERAI|ERY)?\b/i,
+    'Konektor cas': /FLCRG|KONEKTOR|CONNECTOR|\bCON\b/i,
+    'Kamera': /KAMERA|CAMERA|\bCAM\b/i,
+    'Tombol / Flexible': /\bFL[A-Z]*\b|FLEX/i,
+    'Flexible Z Series': /\bFL[A-Z]*\b|FLEX/i,
+    'Back glass': /BACK ?GLASS|BACKDOOR|\bBG\b/i,
+    'Keyboard Laptop': /KEYB|KEYBOARD|\bKBD\b/i,
+    'SSD / RAM Upgrade': /\bSSD\b|\bRAM\b|NVME/i,
+  };
+  const hasilCari = useMemo(() => {
+    const q = scanInput.trim().toLowerCase();
+    if (q.length < 2) return [];
+    // "iphone" di Accurate sering disingkat "IPH"
+    const kata = q.split(/\s+/).filter(Boolean).map((k) => (k === 'iphone' ? 'iph' : k));
+    const pola = KATA_KERUSAKAN[activePreset.label];
+    return inventory
+      .filter((i) => i.active !== false)
+      .filter((i) => {
+        const nama = `${i.name} ${i.sku}`.toLowerCase();
+        if (!kata.every((k) => nama.includes(k) || (k === 'iph' && nama.includes('iphone')))) return false;
+        return cariSemua || !pola || pola.test(i.name);
+      })
+      .sort((a, b) => (b.stockByBranch[branch] ?? 0) - (a.stockByBranch[branch] ?? 0) || a.name.localeCompare(b.name))
+      .slice(0, 30);
+  }, [scanInput, inventory, activePreset, cariSemua, branch]);
+
 
   const calc = useMemo(() => {
     const serviceFee = activePreset.fee;
@@ -958,30 +989,58 @@ export const ServiceCalculatorView: React.FC<Props> = ({
                 </p>
               </div>
 
-              <div className="flex gap-2">
-                <select
-                  value={scanInput}
-                  onChange={(e) => setScanInput(e.target.value)}
-                  className="flex-1 h-10 px-3 rounded-lg border border-slate-300 text-sm bg-white"
-                >
-                  <option value="">Pilih SKU sparepart / aksesoris bundling…</option>
-                  {inventory
-                    .filter((i) => i.active)
-                    .map((i) => (
-                      <option key={i.id} value={i.sku}>
-                        {i.sku} — {i.name} ({formatRp(i.price)} · Stok {branch}:{' '}
-                        {i.stockByBranch[branch] ?? 0})
-                      </option>
-                    ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => addSku(scanInput)}
-                  disabled={!scanInput}
-                  className="h-10 px-4 rounded-lg bg-slate-900 text-white text-xs font-semibold disabled:opacity-50 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                >
-                  <Plus className="w-4 h-4" /> Tambah Item
-                </button>
+              {/* Scan barcode (kode barang) atau cari nama: hasil diutamakan sesuai kerusakan yang dipilih */}
+              <div className="space-y-2">
+                <div className="flex gap-2">
+                  <input
+                    value={scanInput}
+                    onChange={(e) => setScanInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        const exact = inventory.find((i) => i.sku === scanInput.trim().toUpperCase());
+                        if (exact) addSku(exact.sku);
+                        else if (hasilCari.length === 1) addSku(hasilCari[0].sku);
+                      }
+                    }}
+                    placeholder={`Scan barcode atau ketik nama, mis. "iphone 13" (${activePreset.label})`}
+                    className="flex-1 h-10 px-3 rounded-lg border border-slate-300 text-sm bg-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setCariSemua((v) => !v)}
+                    className={`h-10 px-3 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 ${cariSemua ? 'bg-slate-900 text-white border-slate-900' : 'border-slate-300 text-slate-700'}`}
+                    title="Tampilkan semua barang (mis. aksesoris bundling), bukan hanya yang sesuai kerusakan"
+                  >
+                    {cariSemua ? 'Semua barang' : `Hanya ${activePreset.label}`}
+                  </button>
+                </div>
+                {scanInput.trim().length >= 2 && (
+                  <div className="rounded-lg border border-slate-200 divide-y divide-slate-100 max-h-64 overflow-auto">
+                    {hasilCari.length === 0 ? (
+                      <p className="px-3 py-2 text-xs text-slate-500">
+                        Tidak ada barang yang cocok{cariSemua ? '' : ` untuk kerusakan ${activePreset.label}`}. Pastikan data sudah disinkron dari Accurate.
+                      </p>
+                    ) : (
+                      hasilCari.map((i) => (
+                        <button
+                          key={i.id}
+                          type="button"
+                          onClick={() => addSku(i.sku)}
+                          className="w-full text-left px-3 py-2 hover:bg-slate-50 flex items-center justify-between gap-3"
+                        >
+                          <span className="text-xs">
+                            <span className="font-semibold text-slate-900">{i.name}</span>
+                            <span className="text-slate-500"> · {i.sku}</span>
+                          </span>
+                          <span className="text-[11px] text-slate-600 whitespace-nowrap">
+                            {formatRp(i.price)} · Stok {branch}: {i.stockByBranch[branch] ?? 0}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
               </div>
 
               <table className="w-full text-left border-collapse text-sm">
