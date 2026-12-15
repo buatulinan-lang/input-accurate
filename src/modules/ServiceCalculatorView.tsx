@@ -52,6 +52,28 @@ function defaultDueDate(): string {
   return d.toISOString().slice(0, 10);
 }
 
+// Stok barang di cabang: kunci stok hasil sinkron bisa berupa nama database Accurate
+// (mis. "017 MFlash Pejaten (AR) 260710"), jadi dicocokkan per kata. Karawang = database Telukjambe.
+function stokDi(item: InventoryItem | undefined, cabang: string): number {
+  if (!item) return 0;
+  const peta = item.stockByBranch || {};
+  if (cabang in peta) return Math.max(0, Number(peta[cabang]) || 0);
+  const cari = (cabang.toLowerCase() === 'karawang' ? 'telukjambe' : cabang).toLowerCase();
+  for (const [k, v] of Object.entries(peta)) {
+    const kunci = k.toLowerCase();
+    const cocok = cari.includes(' ') ? kunci.includes(cari) : kunci.split(/[^a-z0-9]+/).includes(cari);
+    if (cocok) return Math.max(0, Number(v) || 0);
+  }
+  return 0;
+}
+
+const SELISIH_PENGGANTI = 10000; // aksesoris pengganti bundling: selisih harga maksimal Rp 10rb
+// Kategori hasil sinkron belum andal (aksesoris LUNA banyak tercatat SPAREPART), jadi aksesoris juga dikenali dari nama
+const RE_AKSESORIS = /\b(LUNA|UMAIR|ALPHASCENT|PARFUM|KABEL|CABLE|ADAPTER|ADAPTOR|CHARGER|EARPHONE|HEADSET|HEADPHONE|TWS|POWERBANK|POWER ?BANK|HYDROGEL|TEMPERED|CASE|CASING HP|HOLDER|SPEAKER|MOUSE|MOUSEPAD|OTG|CONVERTER)\b/i;
+const RE_BUKAN_AKSESORIS = /\b(LCD|BAT(T|RE|ERAI|ERY)?|FL[A-Z]*|FLEX\w*|IC|MESIN|KONEKTOR|CONNECTOR|KAMERA|CAMERA|BACKDOOR|BACK ?GLASS|SSD|RAM|KEYBOARD)\b/i;
+const isAksesoris = (x: InventoryItem) =>
+  x.category === 'AKSESORIS' || (RE_AKSESORIS.test(x.name) && !RE_BUKAN_AKSESORIS.test(x.name));
+
 export const ServiceCalculatorView: React.FC<Props> = ({
   user,
   inventory,
@@ -81,6 +103,8 @@ export const ServiceCalculatorView: React.FC<Props> = ({
   const [pilihBundling, setPilihBundling] = useState<ProdukBundling[]>([]);
   // Harga jasa boleh diketik manual, tapi tidak boleh di bawah harga kalkulator ('' = pakai harga kalkulator)
   const [jasaManual, setJasaManual] = useState('');
+  // Pengganti barang bundling yang stoknya kosong: kunci `${slot}-${produk}` -> SKU aksesoris pengganti
+  const [pengganti, setPengganti] = useState<Record<string, string>>({});
   const [scanInput, setScanInput] = useState('');
   const [cariSemua, setCariSemua] = useState(false);
   const [notes, setNotes] = useState('');
@@ -174,7 +198,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
         if (!kata.every((k) => nama.includes(k) || (k === 'iph' && nama.includes('iphone')))) return false;
         return cariSemua || !pola || pola.test(i.name);
       })
-      .sort((a, b) => (b.stockByBranch[branch] ?? 0) - (a.stockByBranch[branch] ?? 0) || a.name.localeCompare(b.name))
+      .sort((a, b) => stokDi(b, branch) - stokDi(a, branch) || a.name.localeCompare(b.name))
       .slice(0, 30);
   }, [scanInput, inventory, activePreset, cariSemua, branch]);
 
@@ -241,6 +265,35 @@ export const ServiceCalculatorView: React.FC<Props> = ({
     };
   }, [activePreset, scannedSkus, inventory, category, pilihBundling, jasaManual]);
 
+  // Bundling: cek stok barang utama; kalau kosong boleh diganti aksesoris lain yang harganya selisih ≤ Rp 10rb
+  const infoBundling = useMemo(
+    () =>
+      calc.produkBundling.map((p, i) => {
+        const kode = kodeAcc.bundling?.[p]?.kode ?? '';
+        const item = kode ? inventory.find((x) => x.sku === kode) : undefined;
+        const stok = stokDi(item, branch);
+        const refHarga = item && item.price > 0 ? item.price : calc.hargaBundling[i];
+        const kunci = `${i}-${p}`;
+        const kandidat = stok > 0
+          ? []
+          : inventory
+              .filter(
+                (x) =>
+                  x.active !== false &&
+                  x.sku !== kode &&
+                  isAksesoris(x) &&
+                  x.price > 0 &&
+                  Math.abs(x.price - refHarga) <= SELISIH_PENGGANTI &&
+                  stokDi(x, branch) > 0
+              )
+              .sort((a, b) => Math.abs(a.price - refHarga) - Math.abs(b.price - refHarga) || a.name.localeCompare(b.name))
+              .slice(0, 40);
+        const ganti = stok > 0 ? undefined : kandidat.find((x) => x.sku === pengganti[kunci]);
+        return { produk: p, kunci, kode, item, stok, refHarga, kandidat, ganti };
+      }),
+    [calc.produkBundling, calc.hargaBundling, kodeAcc.bundling, inventory, branch, pengganti]
+  );
+
   const sopChecks = useMemo(() => {
     const cleanHp = customerPhone.replace(/\D/g, '');
     const needFakturChecks = tab === 'CONTINUE_PP' || submitMode === 'PENDING_SL';
@@ -261,6 +314,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
       if (calc.serviceFee > 0) checks.push([Boolean(kodeAcc.jasa[activePreset.label]), `Kode jasa Accurate untuk ${activePreset.label} sudah diatur`]);
       if (calc.qcFee > 0) checks.push([Boolean(kodeAcc.qc), 'Kode JASA QC MFLASH CARE Accurate sudah diatur']);
       if (calc.tier) checks.push([calc.produkBundling.every((p) => kodeAcc.bundling?.[p]?.kode), 'Kode barang bundling Accurate sudah diatur']);
+      if (calc.tier) checks.push([infoBundling.every((b) => b.stok > 0 || b.ganti), 'Stok barang bundling ada (atau sudah dipilih pengganti)']);
     }
     if (needFakturChecks) {
       if (activePreset.requiresPart) {
@@ -291,6 +345,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
     sendToAccurate,
     selectedAccurateCustomer,
     kodeAcc,
+    infoBundling,
     serviceOrders,
     selectedPpId,
   ]);
@@ -355,7 +410,9 @@ export const ServiceCalculatorView: React.FC<Props> = ({
     calc.produkBundling.forEach((p, i) => {
       const k = kodeAcc.bundling?.[p];
       if (!k?.kode) throw new Error(`Kode barang bundling "${PRODUK_BUNDLING[p].nama}" belum diatur (menu Secret Key & Token → Barang Bundling SOP).`);
-      list.push({ kode: k.kode, nama: k.nama, harga: calc.hargaBundling[i] });
+      // stok kosong → pakai aksesoris pengganti (harga di nota tetap harga bundling)
+      const g = infoBundling[i]?.ganti;
+      list.push(g ? { kode: g.sku, nama: g.name, harga: calc.hargaBundling[i] } : { kode: k.kode, nama: k.nama, harga: calc.hargaBundling[i] });
     });
     return list;
   }
@@ -547,6 +604,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
       setScannedSkus([]);
       setPilihBundling([]);
       setJasaManual('');
+      setPengganti({});
       setNotes('');
       setDpAmount('0');
       setSelectedAccurateCustomer(null);
@@ -1070,7 +1128,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
                             <span className="text-slate-500"> · {i.sku}</span>
                           </span>
                           <span className="text-[11px] text-slate-600 whitespace-nowrap">
-                            {formatRp(i.price)} · Stok {branch}: {i.stockByBranch[branch] ?? 0}
+                            {formatRp(i.price)} · Stok {branch}: {stokDi(i, branch)}
                           </span>
                         </button>
                       ))
@@ -1162,7 +1220,8 @@ export const ServiceCalculatorView: React.FC<Props> = ({
                         </div>
                         <div className="mt-2 space-y-1.5">
                           {calc.tier.slot.map((opsi, i) => (
-                            <div key={i} className="flex items-center justify-between gap-2">
+                            <React.Fragment key={i}>
+                            <div className="flex items-center justify-between gap-2">
                               {opsi.length > 1 ? (
                                 <select
                                   value={calc.produkBundling[i]}
@@ -1184,6 +1243,30 @@ export const ServiceCalculatorView: React.FC<Props> = ({
                               )}
                               <span className="font-mono tabular-nums text-xs whitespace-nowrap">{formatRp(calc.hargaBundling[i])}</span>
                             </div>
+                            {infoBundling[i] && infoBundling[i].kode && infoBundling[i].stok <= 0 && (
+                              <div className="ml-2 mb-1 space-y-1">
+                                <div className="text-[11px] text-amber-700">
+                                  Stok {branch} kosong — pilih aksesoris pengganti (harga {formatRp(infoBundling[i].refHarga - SELISIH_PENGGANTI)}–{formatRp(infoBundling[i].refHarga + SELISIH_PENGGANTI)})
+                                </div>
+                                {infoBundling[i].kandidat.length ? (
+                                  <select
+                                    value={infoBundling[i].ganti?.sku ?? ''}
+                                    onChange={(e) => setPengganti((s) => ({ ...s, [infoBundling[i].kunci]: e.target.value }))}
+                                    className={`h-8 w-full rounded-lg border px-2 text-xs bg-white ${infoBundling[i].ganti ? 'border-slate-300' : 'border-amber-400'}`}
+                                  >
+                                    <option value="">— Pilih pengganti —</option>
+                                    {infoBundling[i].kandidat.map((x) => (
+                                      <option key={x.sku} value={x.sku}>
+                                        {x.name} · {formatRp(x.price)} · stok {stokDi(x, branch)}
+                                      </option>
+                                    ))}
+                                  </select>
+                                ) : (
+                                  <div className="text-[11px] text-red-700">Tidak ada aksesoris dengan harga serupa yang stoknya tersedia.</div>
+                                )}
+                              </div>
+                            )}
+                            </React.Fragment>
                           ))}
                         </div>
                       </td>
