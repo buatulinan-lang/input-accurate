@@ -75,6 +75,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   CREW_STORE: 'Crew Store',
   TEKNISI: 'Teknisi',
   STORE_LEADER: 'Store Leader',
+  OWNER: 'Owner (lihat saja)',
 };
 
 export const WORK_STATUSES: WorkStatus[] = [

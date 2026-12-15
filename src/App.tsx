@@ -131,6 +131,8 @@ export function App() {
               ? 'Ibrahim'
               : email === 'prana.hadi.ff@gmail.com'
               ? 'Prana Hadi'
+              : email === 'ceomflash@gmail.com'
+              ? 'Zaskanul Tibalky'
               : (u.displayName || email.split('@')[0] || 'Staf MFlash').slice(0, 80);
           const initialRole: UserRole = isBootSuperadmin ? 'SUPERADMIN' : 'CREW_STORE';
           const newProfile: UserProfile = {
@@ -280,7 +282,7 @@ export function App() {
       )
     );
 
-    if (profileRole === 'SUPERADMIN' || profileRole === 'STORE_LEADER') {
+    if (profileRole === 'SUPERADMIN' || profileRole === 'STORE_LEADER' || profileRole === 'OWNER') {
       unsubs.push(
         onSnapshot(
           query(collection(db, 'users'), limit(100)),
@@ -342,7 +344,10 @@ export function App() {
 
   const navGroups: NavGroup[] = useMemo(() => {
     const isSuperAll = profile?.role === 'SUPERADMIN' && rolePreview === 'ALL';
-    const has = (roles: UserRole[]) => isSuperAll || roles.includes(effectiveRole);
+    // OWNER melihat semua menu kecuali menu Superadmin (akun & token)
+    const isOwner = profile?.role === 'OWNER';
+    const has = (roles: UserRole[]) =>
+      isSuperAll || (isOwner ? !(roles.length === 1 && roles[0] === 'SUPERADMIN') : roles.includes(effectiveRole));
 
     const groups: NavGroup[] = [
       {
@@ -829,6 +834,11 @@ export function App() {
           </div>
         ) : (
         <main className="flex-1 p-4 lg:p-8 max-w-7xl w-full mx-auto">
+          {profile.role === 'OWNER' && (
+            <div className="mb-4 rounded-xl border border-slate-300 bg-slate-50 px-4 py-2.5 text-xs text-slate-700">
+              Mode lihat saja — akun Owner bisa membuka semua menu &amp; cabang, tetapi tidak bisa mengubah, mengirim, atau menyetujui data.
+            </div>
+          )}
           {activeNav === 'overview' && (
             <div className="space-y-6">
               <div>
@@ -1029,11 +1039,13 @@ export function App() {
               inventory={inventory}
               loading={dataLoading}
               sparepartBranchScope={profile.branch}
-              allowBranchSwitch={profile.role === 'SUPERADMIN' || profile.role === 'STORE_LEADER'}
+              allowBranchSwitch={profile.role === 'SUPERADMIN' || profile.role === 'STORE_LEADER' || profile.role === 'OWNER'}
               onQuickRequestRestock={() => setActiveNav('purchase-orders')}
             />
           )}
 
+          {/* Akun Owner: semua isian & tombol di modul kerja dikunci (server juga menolak penulisan) */}
+          <fieldset disabled={profile.role === 'OWNER'} className="contents min-w-0 border-0 p-0 m-0">
           {activeNav === 'requests' && (
             <CatalogRequestView
               user={profile}
@@ -1101,6 +1113,8 @@ export function App() {
               inventory={inventory}
             />
           )}
+
+          </fieldset>
 
           {activeNav === 'superadmin-users' && profile.role === 'SUPERADMIN' && (
             <SuperadminUsersView

@@ -73,7 +73,7 @@ export const NotificationsView: React.FC<Props> = ({
   }
 
   const visibleNotifs = notifications.filter((n) => {
-    if (user.role === 'SUPERADMIN' || user.role === 'STORE_LEADER') return true;
+    if (user.role === 'SUPERADMIN' || user.role === 'STORE_LEADER' || user.role === 'OWNER') return true;
     const branchOk = n.targetBranch === 'Semua Cabang' || n.targetBranch === user.branch;
     const roleOk =
       n.targetRole === 'Semua Tim' ||

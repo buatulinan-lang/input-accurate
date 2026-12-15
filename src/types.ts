@@ -26,7 +26,8 @@ export type UserRole =
   | 'PURCHASING'
   | 'CREW_STORE'
   | 'TEKNISI'
-  | 'STORE_LEADER';
+  | 'STORE_LEADER'
+  | 'OWNER'; // lihat saja: semua menu & cabang, tidak bisa mengubah apa pun
 
 export type ItemCategory = 'SPAREPART' | 'AKSESORIS' | 'GADGET' | 'SCRAP';
 
