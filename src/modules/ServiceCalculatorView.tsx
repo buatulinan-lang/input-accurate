@@ -52,19 +52,39 @@ function defaultDueDate(): string {
   return d.toISOString().slice(0, 10);
 }
 
-// Stok barang di cabang: kunci stok hasil sinkron bisa berupa nama database Accurate
+// Stok & kode barang di cabang: kunci hasil sinkron = nama database Accurate
 // (mis. "017 MFlash Pejaten (AR) 260710"), jadi dicocokkan per kata. Karawang = database Telukjambe.
+function kunciCabang(peta: Record<string, unknown>, cabang: string): string | undefined {
+  if (cabang in peta) return cabang;
+  const cari = (cabang.toLowerCase() === 'karawang' ? 'telukjambe' : cabang).toLowerCase();
+  for (const k of Object.keys(peta)) {
+    const kunci = k.toLowerCase();
+    if (cari !== 'data lama' && /data lama/.test(kunci)) continue;
+    const cocok = cari.includes(' ') ? kunci.includes(cari) : kunci.split(/[^a-z0-9]+/).includes(cari);
+    if (cocok) return k;
+  }
+  return undefined;
+}
 function stokDi(item: InventoryItem | undefined, cabang: string): number {
   if (!item) return 0;
   const peta = item.stockByBranch || {};
-  if (cabang in peta) return Math.max(0, Number(peta[cabang]) || 0);
-  const cari = (cabang.toLowerCase() === 'karawang' ? 'telukjambe' : cabang).toLowerCase();
-  for (const [k, v] of Object.entries(peta)) {
-    const kunci = k.toLowerCase();
-    const cocok = cari.includes(' ') ? kunci.includes(cari) : kunci.split(/[^a-z0-9]+/).includes(cari);
-    if (cocok) return Math.max(0, Number(v) || 0);
-  }
-  return 0;
+  const k = kunciCabang(peta, cabang);
+  return k ? Math.max(0, Number(peta[k]) || 0) : 0;
+}
+// Kode barang milik database Accurate cabang ini (kode tiap database berbeda)
+function kodeDi(item: InventoryItem, cabang: string): string {
+  const peta = item.skuByBranch || {};
+  const k = kunciCabang(peta, cabang);
+  return (k && peta[k]) || item.sku;
+}
+// Cari barang dari kode/barcode: utamakan kode milik cabang ini
+function cariItemKode(inventory: InventoryItem[], kode: string, cabang: string): InventoryItem | undefined {
+  const c = kode.trim().toUpperCase();
+  if (!c) return undefined;
+  return (
+    inventory.find((i) => kodeDi(i, cabang).toUpperCase() === c) ||
+    inventory.find((i) => i.sku.toUpperCase() === c || Object.values(i.skuByBranch || {}).some((v) => v.toUpperCase() === c))
+  );
 }
 
 const SELISIH_PENGGANTI = 10000; // aksesoris pengganti bundling: selisih harga maksimal Rp 10rb
@@ -198,7 +218,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
     return inventory
       .filter((i) => i.active !== false)
       .filter((i) => {
-        const nama = `${i.name} ${i.sku}`.toLowerCase();
+        const nama = `${i.name} ${kodeDi(i, branch)}`.toLowerCase();
         if (!kata.every((k) => nama.includes(k) || (k === 'iph' && nama.includes('iphone')))) return false;
         return cariSemua || !pola || pola.test(i.name);
       })
@@ -219,7 +239,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
     let hasBundling = false;
 
     for (const sku of scannedSkus) {
-      const item = inventory.find((i) => i.sku === sku);
+      const item = cariItemKode(inventory, sku, branch);
       if (!item) continue;
       if (item.category === 'SPAREPART') {
         partsTotal += item.price;
@@ -267,7 +287,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
       hasSparepart,
       hasBundling,
     };
-  }, [activePreset, scannedSkus, inventory, category, pilihBundling, jasaManual]);
+  }, [activePreset, scannedSkus, inventory, category, pilihBundling, jasaManual, branch]);
 
   // Bundling: cek stok barang utama; kalau kosong boleh diganti aksesoris lain yang harganya selisih ≤ Rp 10rb
   const infoBundling = useMemo(
@@ -278,7 +298,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
           .filter((x) => x.active !== false && cocokProduk(p, x.name))
           .sort((a, b) => stokDi(b, branch) - stokDi(a, branch));
         const item = cocok[0] && stokDi(cocok[0], branch) > 0 ? cocok[0] : undefined;
-        const kode = item?.sku ?? '';
+        const kode = item ? kodeDi(item, branch) : '';
         // slot yang memakai produk sama (mis. 2 pcs EJ-4V) butuh stok sebanyak itu
         const ke = calc.produkBundling.slice(0, i + 1).filter((x) => x === p).length;
         const stok = item && stokDi(item, branch) >= ke ? stokDi(item, branch) : 0;
@@ -291,7 +311,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
               .filter(
                 (x) =>
                   x.active !== false &&
-                  x.sku !== kode &&
+                  x.id !== item?.id &&
                   isAksesoris(x) &&
                   x.price > 0 &&
                   Math.abs(x.price - refHarga) <= SELISIH_PENGGANTI &&
@@ -299,7 +319,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
               )
               .sort((a, b) => Math.abs(a.price - refHarga) - Math.abs(b.price - refHarga) || a.name.localeCompare(b.name))
               .slice(0, 40);
-        const ganti = stok > 0 ? undefined : kandidat.find((x) => x.sku === pengganti[kunci]);
+        const ganti = stok > 0 ? undefined : kandidat.find((x) => x.id === pengganti[kunci]);
         return { produk: p, kunci, kode, item, stok, refHarga, kandidat, ganti };
       }),
     [calc.produkBundling, calc.hargaBundling, inventory, branch, pengganti]
@@ -374,7 +394,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
   function addSku(skuVal: string) {
     const clean = skuVal.trim().toUpperCase();
     if (!clean) return;
-    const found = inventory.find((i) => i.sku === clean);
+    const found = cariItemKode(inventory, clean, branch);
     if (!found) {
       setFeedback({ text: `Kode ${clean} tidak ditemukan di katalog inventory.` });
       return;
@@ -422,16 +442,16 @@ export const ServiceCalculatorView: React.FC<Props> = ({
       list.push({ kode: qcAcc.no, nama: qcAcc.name, harga: calc.qcFee });
     }
     for (const sku of scannedSkus) {
-      const item = inventory.find((i) => i.sku === sku);
+      const item = cariItemKode(inventory, sku, branch);
       if (!item) continue;
-      list.push({ kode: item.sku, nama: item.name, harga: item.price });
+      list.push({ kode: kodeDi(item, branch), nama: item.name, harga: item.price });
     }
     calc.produkBundling.forEach((p, i) => {
       // kode = barang di database cabang ini; stok kosong → aksesoris pengganti (harga di nota tetap harga bundling)
       const b = infoBundling[i];
       const pakai = b?.stok > 0 ? b.item : b?.ganti;
       if (!pakai) throw new Error(`Stok "${PRODUK_BUNDLING[p].nama}" di cabang ${branch} kosong — pilih aksesoris pengganti dulu.`);
-      list.push({ kode: pakai.sku, nama: pakai.name, harga: calc.hargaBundling[i] });
+      list.push({ kode: kodeDi(pakai, branch), nama: pakai.name, harga: calc.hargaBundling[i] });
     });
     return list;
   }
@@ -1116,9 +1136,9 @@ export const ServiceCalculatorView: React.FC<Props> = ({
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
                         e.preventDefault();
-                        const exact = inventory.find((i) => i.sku === scanInput.trim().toUpperCase());
-                        if (exact) addSku(exact.sku);
-                        else if (hasilCari.length === 1) addSku(hasilCari[0].sku);
+                        const exact = cariItemKode(inventory, scanInput, branch);
+                        if (exact) addSku(kodeDi(exact, branch));
+                        else if (hasilCari.length === 1) addSku(kodeDi(hasilCari[0], branch));
                       }
                     }}
                     placeholder={`Scan barcode atau ketik nama, mis. "iphone 13" (${activePreset.label})`}
@@ -1144,12 +1164,12 @@ export const ServiceCalculatorView: React.FC<Props> = ({
                         <button
                           key={i.id}
                           type="button"
-                          onClick={() => addSku(i.sku)}
+                          onClick={() => addSku(kodeDi(i, branch))}
                           className="w-full text-left px-3 py-2 hover:bg-slate-50 flex items-center justify-between gap-3"
                         >
                           <span className="text-xs">
                             <span className="font-semibold text-slate-900">{i.name}</span>
-                            <span className="text-slate-500"> · {i.sku}</span>
+                            <span className="text-slate-500"> · {kodeDi(i, branch)}</span>
                           </span>
                           <span className="text-[11px] text-slate-600 whitespace-nowrap">
                             {formatRp(i.price)} · Stok {branch}: {stokDi(i, branch)}
@@ -1211,13 +1231,13 @@ export const ServiceCalculatorView: React.FC<Props> = ({
                     </tr>
                   )}
                   {scannedSkus.map((sku) => {
-                    const item = inventory.find((i) => i.sku === sku);
+                    const item = cariItemKode(inventory, sku, branch);
                     if (!item) return null;
                     return (
                       <tr key={sku}>
                         <td className="py-2.5 font-semibold text-slate-900">
                           {item.name}
-                          <div className="text-xs font-mono text-slate-500">{item.sku}</div>
+                          <div className="text-xs font-mono text-slate-500">{kodeDi(item, branch)}</div>
                         </td>
                         <td className="py-2.5 text-xs text-slate-600">{item.category}</td>
                         <td className="py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
@@ -1279,13 +1299,13 @@ export const ServiceCalculatorView: React.FC<Props> = ({
                                 </div>
                                 {infoBundling[i].kandidat.length ? (
                                   <select
-                                    value={infoBundling[i].ganti?.sku ?? ''}
+                                    value={infoBundling[i].ganti?.id ?? ''}
                                     onChange={(e) => setPengganti((s) => ({ ...s, [infoBundling[i].kunci]: e.target.value }))}
                                     className={`h-8 w-full rounded-lg border px-2 text-xs bg-white ${infoBundling[i].ganti ? 'border-slate-300' : 'border-amber-400'}`}
                                   >
                                     <option value="">— Pilih pengganti —</option>
                                     {infoBundling[i].kandidat.map((x) => (
-                                      <option key={x.sku} value={x.sku}>
+                                      <option key={x.id} value={x.id}>
                                         {x.name} · {formatRp(x.price)} · stok {stokDi(x, branch)}
                                       </option>
                                     ))}

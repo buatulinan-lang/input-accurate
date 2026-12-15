@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
 import { doc, onSnapshot, panggilServer, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import { db } from './firebase';
+import { supabase } from './supabase';
+
+async function panggilRpc(fn: string, args: Record<string, unknown>) {
+  const { error } = await supabase.rpc(fn, args);
+  if (error) throw new Error(error.message);
+}
 import type { AccurateSecretRecord, InventoryItem, UserProfile } from './types';
 
 export const GENERAL_SECRET_SLOT_ID = 'general-secret-key';
@@ -101,6 +107,17 @@ export async function publishConfiguredBranches(
     updatedByName: currentUser.displayName,
     updatedAt: serverTimestamp(),
   });
+}
+
+// Kunci barang dari nama (huruf besar, tanpa spasi ganda) dan id dokumen yang stabil untuk nama itu
+export function kunciNamaBarang(nama: string): string {
+  return nama.replace(/\s+/g, ' ').trim().toUpperCase();
+}
+export function idBarangDariNama(kunci: string): string {
+  let h = 5381;
+  for (let i = 0; i < kunci.length; i++) h = ((h << 5) + h + kunci.charCodeAt(i)) >>> 0;
+  const slug = kunci.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+  return `acc-nm-${slug}-${h.toString(36)}`;
 }
 
 export function getBranchStockQty(
@@ -375,44 +392,63 @@ export async function syncBranchSlot(
     }
 
     // Simpan barang & pemasok hasil tarik (bila dikembalikan dalam respons)
+    let pending0: { stockKey: string; ids: string[] } | null = null;
     if (rawItems.length > 0 || rawSuppliers.length > 0) {
       const batch = writeBatch(db);
       const ts = serverTimestamp();
 
+      // Acuan barang = NAMA, bukan kode: kode barang tiap database Accurate cabang berbeda, dan kode yang sama
+      // bisa berarti barang lain di database lain. Satu nama = satu dokumen; kode per cabang di skuByBranch.
+      const stockKey = /data lama/i.test(resolvedName) ? 'Data Lama' : resolvedName;
+      const perNama = new Map<string, { nama: string; sku: string; qty: number; price: number; category: string; active: boolean }>();
       for (const item of rawItems.slice(0, 5000)) {
         const sku = String(item.sku || '').trim().toUpperCase();
-        if (!sku) continue;
-        const itemId = `acc-item-${sku
-          .toLowerCase()
-          .replace(/[^a-z0-9_-]+/g, '-')
-          .slice(0, 60)}`;
-        // stok hanya untuk slot database ini; kolom cabang lain tidak disentuh
-        const baseStock: Record<string, number> = {
-          // database uji "000 MFlash Klender & Ceger (Data Lama)" dicatat sebagai cabang sementara "Data Lama"
-          [/data lama/i.test(resolvedName) ? 'Data Lama' : resolvedName]: Math.max(
-            0,
-            Math.round(Number(item.availableQty) || 0)
-          ),
-        };
+        const nama = String(item.name || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+        if (!sku || !nama) continue;
+        const kunci = kunciNamaBarang(nama);
+        const qty = Math.max(0, Math.round(Number(item.availableQty) || 0));
+        const lama = perNama.get(kunci);
+        if (lama) {
+          // nama sama dengan kode berbeda di satu database: stok dijumlah, kode yang dipakai = stok terbanyak
+          if (qty > lama.qty) lama.sku = sku;
+          lama.qty += qty;
+          continue;
+        }
+        perNama.set(kunci, {
+          nama,
+          sku,
+          qty,
+          price: Math.max(0, Number(item.price) || 0),
+          category: String(item.category || 'SPAREPART'),
+          active: item.active !== false,
+        });
+      }
+      const idTersentuh: string[] = [];
+      for (const [kunci, it] of perNama) {
+        const itemId = idBarangDariNama(kunci);
+        idTersentuh.push(itemId);
         batch.set(
           doc(db, 'inventory', itemId),
           {
-            sku,
-            name: String(item.name || sku).slice(0, 120),
-            category: String(item.category || 'SPAREPART'),
+            sku: it.sku,
+            name: it.nama,
+            category: it.category,
             brand: 'Accurate',
             unitCompat: '-',
             supplierName: 'Accurate Online',
-            price: Math.max(0, Number(item.price) || 0),
-            active: item.active !== false,
+            price: it.price,
+            active: it.active,
             rackLocation: '-',
-            stockByBranch: baseStock,
+            // hanya kolom database ini yang ditulis; cabang lain tidak disentuh (digabung di server)
+            stockByBranch: { [stockKey]: it.qty },
+            skuByBranch: { [stockKey]: it.sku },
             updatedByUid: currentUser.uid,
             updatedAt: ts,
           },
           { merge: true }
         );
       }
+      pending0 = { stockKey, ids: idTersentuh };
 
       for (const sup of rawSuppliers.slice(0, 40)) {
         const name = String(sup.name || '').trim();
@@ -439,6 +475,8 @@ export async function syncBranchSlot(
       }
 
       await batch.commit();
+      // barang yang tidak muncul lagi di database ini (stok habis) → stok cabang ini dijadikan 0
+      if (pending0) await panggilRpc('hub_stok_nol', { p_kunci: pending0.stockKey, p_ids: pending0.ids });
     }
 
     const okMsg =

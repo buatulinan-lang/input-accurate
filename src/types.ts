@@ -105,6 +105,8 @@ export interface InventoryItem {
   active: boolean;
   rackLocation: string;
   stockByBranch: StockByBranch;
+  // kode barang di tiap database Accurate cabang (kunci sama dengan stockByBranch); satu barang = satu nama
+  skuByBranch?: Record<string, string>;
   updatedByUid: string;
   updatedAt?: unknown;
 }
