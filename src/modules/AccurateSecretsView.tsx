@@ -283,7 +283,8 @@ export const AccurateSecretsView: React.FC<Props> = ({ currentUser, secrets }) =
           const itemId = `acc-item-${sku.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 60)}`;
           // stok hanya untuk slot database ini; kolom cabang lain tidak disentuh
           const baseStock: Record<string, number> = {
-            [resolvedName]: Math.max(0, Math.round(Number(item.availableQty) || 0)),
+            // database uji "000 MFlash Klender & Ceger (Data Lama)" dicatat sebagai cabang sementara "Data Lama"
+            [/data lama/i.test(resolvedName) ? 'Data Lama' : resolvedName]: Math.max(0, Math.round(Number(item.availableQty) || 0)),
           };
           batch.set(
             doc(db, 'inventory', itemId),

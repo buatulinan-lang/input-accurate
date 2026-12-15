@@ -1,4 +1,5 @@
 export type BranchName =
+  | 'Data Lama'
   | 'Bintara'
   | 'Ceger'
   | 'Cibinong'

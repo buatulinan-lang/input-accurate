@@ -2,6 +2,8 @@ import type { BranchName, ScrapGrade, UserRole, WorkStatus } from './types';
 
 // Sama dengan daftar cabang di aplikasi MFlash lainnya (Monitoring Operasional / Daily Checklist)
 export const BRANCHES: BranchName[] = [
+  // SEMENTARA untuk uji coba: database Accurate "000 MFlash Klender & Ceger (Data Lama)". Hapus saat aplikasi siap dipakai cabang.
+  'Data Lama',
   'Bintara',
   'Ceger',
   'Cibinong',
@@ -26,6 +28,7 @@ export const BRANCHES: BranchName[] = [
 
 // Perkiraan titik wilayah cabang (untuk mengurutkan cabang terdekat)
 export const BRANCH_COORDS: Record<BranchName, { lat: number; lng: number }> = {
+  'Data Lama': { lat: -6.2155, lng: 106.8986 },
   Bintara: { lat: -6.2266, lng: 106.9506 },
   Ceger: { lat: -6.2716, lng: 106.7125 },
   Cibinong: { lat: -6.4817, lng: 106.854 },
