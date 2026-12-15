@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Bell, CheckCircle2, XCircle } from 'lucide-react';
+import { Bell, CheckCircle2, MessageSquare, XCircle } from 'lucide-react';
 import {
   BRANCHES,
   daysRemaining,
@@ -9,6 +9,7 @@ import {
   makeEmptyStockMap,
 } from '../constants';
 import { formatDbError, patchRecord, upsertRecord } from '../dbClient';
+import { RequestDiscussionThread } from './RequestDiscussionThread';
 import type {
   BranchName,
   CatalogRequest,
@@ -220,6 +221,7 @@ export const SLApprovalCenterView: React.FC<ApprovalProps> = ({
 }) => {
   const [tab, setTab] = useState<ApprovalTab>('PO');
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
+  const [openCatalogChatId, setOpenCatalogChatId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
@@ -272,19 +274,39 @@ export const SLApprovalCenterView: React.FC<ApprovalProps> = ({
           const cleanSku = (req.sku || `SKU-${Date.now().toString().slice(-5)}`)
             .toUpperCase()
             .replace(/[^A-Z0-9_-]/g, '-');
-          const cat: ItemCategory = ['SPAREPART', 'AKSESORIS', 'GADGET', 'SCRAP'].includes(
-            req.category
-          )
+          const validCategories: ItemCategory[] = [
+            'LAPTOP',
+            'HANDPHONE',
+            'AKSESORIS',
+            'CCTV',
+            'PARFUM',
+            'SCRAP',
+            'SEWA',
+            'PRINTER',
+            'SMARTWATCH',
+            'SPAREPART',
+            'VOUCHER',
+            'PERDANA',
+            'GADGET',
+          ];
+          const cat: ItemCategory = validCategories.includes(req.category as ItemCategory)
             ? (req.category as ItemCategory)
             : 'SPAREPART';
+          const sellingPrice = Math.max(0, Number(req.sellingPrice ?? req.price) || 0);
+          const purchasePrice = Math.max(0, Number(req.purchasePrice) || 0);
           await upsertRecord('inventory', itemId, {
             sku: cleanSku,
+            barcode: (req.barcode || '').slice(0, 64),
             name: req.itemName.toUpperCase().slice(0, 120),
             category: cat,
+            itemType: req.itemType || 'Persediaan',
+            unit: req.unit || 'UNIT',
             brand: (req.brand || 'Universal').slice(0, 40),
             unitCompat: req.itemName.slice(0, 80),
             supplierName: (req.supplierName || 'Pemasok Umum').slice(0, 100),
-            price: Math.max(0, Number(req.price) || 0),
+            price: sellingPrice || purchasePrice,
+            purchasePrice,
+            sellingPrice,
             active: true,
             rackLocation: 'RAK-BARU',
             stockByBranch: makeEmptyStockMap(),
@@ -298,7 +320,7 @@ export const SLApprovalCenterView: React.FC<ApprovalProps> = ({
             city: (req.supplierCity || 'Jakarta').slice(0, 60),
             contactName: (req.contactName || '-').slice(0, 80),
             category: (req.category || 'SPAREPART').slice(0, 60),
-            paymentTerms: 'TOP 14 Hari',
+            paymentTerms: (req.supplierPaymentTerms || 'TOP 14 Hari').slice(0, 40),
             active: true,
           });
         } else if (req.type === 'ACTIVATE' && req.targetItemId) {
@@ -501,65 +523,120 @@ export const SLApprovalCenterView: React.FC<ApprovalProps> = ({
               Tidak ada request nama barang, aktivasi, rename, atau pemasok yang menunggu approval.
             </div>
           ) : (
-            pendingReqs.map((r) => (
-              <div
-                key={r.id}
-                className="bg-white border border-slate-200 rounded-xl p-5 space-y-3"
-              >
-                <div className="flex flex-wrap justify-between gap-3">
-                  <div>
-                    <div className="text-xs text-slate-500">
-                      {r.type} · Cabang {r.branch} · {r.requestedByName} · {formatDateTime(r.createdAt)}
+            pendingReqs.map((r) => {
+              const msgCount = Array.isArray(r.messages) ? r.messages.length : 0;
+              const isChatOpen = openCatalogChatId === r.id;
+              return (
+                <div
+                  key={r.id}
+                  className="bg-white border border-slate-200 rounded-xl p-5 space-y-3"
+                >
+                  <div className="flex flex-wrap justify-between gap-3">
+                    <div>
+                      <div className="text-xs text-slate-500">
+                        {r.type === 'ITEM_NEW'
+                          ? 'Request Nama Barang'
+                          : r.type === 'SUPPLIER_NEW'
+                          ? 'Request Pemasok'
+                          : r.type === 'ACTIVATE'
+                          ? 'Aktivasi / Nonaktif Barang'
+                          : 'Rename Nama Barang'}{' '}
+                        · Cabang {r.branch} · {r.requestedByName} · {formatDateTime(r.createdAt)}
+                      </div>
+                      <h3 className="text-base font-bold text-slate-900 mt-0.5">
+                        {r.itemName}
+                        {r.type === 'RENAME' && r.newName ? ` → ${r.newName}` : ''}
+                      </h3>
+                      <p className="text-xs text-slate-600 mt-0.5">
+                        {r.category ? `Kategori: ${r.category} · ` : ''}
+                        {r.itemType ? `${r.itemType} · ` : ''}
+                        {r.unit ? `Satuan: ${r.unit} · ` : ''}
+                        {r.barcode ? `Barcode: ${r.barcode} · ` : r.sku ? `SKU: ${r.sku} · ` : ''}
+                        {r.type === 'ACTIVATE'
+                          ? `Target Status: ${r.targetActive ? 'AKTIFKAN' : 'NONAKTIFKAN'} · `
+                          : ''}
+                        {r.type === 'SUPPLIER_NEW' && r.supplierCity
+                          ? `Kota: ${r.supplierCity} · `
+                          : ''}
+                        {r.type === 'SUPPLIER_NEW' && r.contactName
+                          ? `PIC: ${r.contactName} · `
+                          : ''}
+                        {r.type === 'SUPPLIER_NEW' && r.supplierPaymentTerms
+                          ? `Termin: ${r.supplierPaymentTerms} · `
+                          : ''}
+                        {r.type !== 'SUPPLIER_NEW' && r.supplierName
+                          ? `Pemasok: ${r.supplierName} · `
+                          : ''}
+                        {r.reason ? `Catatan: ${r.reason}` : ''}
+                      </p>
                     </div>
-                    <h3 className="text-base font-bold text-slate-900 mt-0.5">
-                      {r.itemName}
-                      {r.type === 'RENAME' && r.newName ? ` → ${r.newName}` : ''}
-                    </h3>
-                    <p className="text-xs text-slate-600 mt-0.5">
-                      {r.sku ? `SKU: ${r.sku} · ` : ''}
-                      {r.type === 'ACTIVATE'
-                        ? `Target Status: ${r.targetActive ? 'AKTIFKAN' : 'NONAKTIFKAN'} · `
-                        : ''}
-                      {r.supplierName ? `Pemasok: ${r.supplierName} · ` : ''}
-                      Alasan: {r.reason}
-                    </p>
+                    {(r.sellingPrice || r.purchasePrice || r.price > 0) && (
+                      <div className="text-right font-mono tabular-nums">
+                        {r.purchasePrice ? (
+                          <div className="text-xs text-slate-500">
+                            Beli: {formatRp(r.purchasePrice)}
+                          </div>
+                        ) : null}
+                        <div className="text-xs text-slate-500">Harga Jual</div>
+                        <div className="text-base font-bold text-slate-900">
+                          {formatRp(r.sellingPrice || r.price)}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  {r.price > 0 && (
-                    <div className="text-right font-mono tabular-nums">
-                      <div className="text-xs text-slate-500">Estimasi Harga</div>
-                      <div className="text-base font-bold text-slate-900">{formatRp(r.price)}</div>
-                    </div>
+
+                  {isChatOpen && (
+                    <RequestDiscussionThread
+                      request={r}
+                      currentUser={user}
+                      placeholder={`Tulis catatan revisi atau pertanyaan untuk ${r.requestedByName}…`}
+                    />
                   )}
+
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200">
+                    <input
+                      type="text"
+                      value={reviewNotes[r.id] || ''}
+                      onChange={(e) =>
+                        setReviewNotes((prev) => ({ ...prev, [r.id]: e.target.value }))
+                      }
+                      placeholder="Catatan review SL (opsional)…"
+                      className="flex-1 min-w-[200px] h-9 px-3 rounded-lg border border-slate-300 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setOpenCatalogChatId(isChatOpen ? null : r.id)}
+                      className={`h-9 px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                        isChatOpen
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : msgCount > 0
+                          ? 'bg-slate-100 text-slate-900 border-slate-300 hover:bg-slate-200'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                      <span>Diskusi{msgCount > 0 ? ` (${msgCount})` : ''}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === r.id}
+                      onClick={() => decideCatalogRequest(r, false)}
+                      className="h-9 px-3.5 rounded-lg border border-red-300 text-red-700 text-xs font-semibold hover:bg-red-50 inline-flex items-center gap-1 whitespace-nowrap"
+                    >
+                      <XCircle className="w-3.5 h-3.5" /> Tolak
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === r.id}
+                      onClick={() => decideCatalogRequest(r, true)}
+                      className="h-9 px-4 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Setujui &amp; Terapkan
+                    </button>
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200">
-                  <input
-                    type="text"
-                    value={reviewNotes[r.id] || ''}
-                    onChange={(e) =>
-                      setReviewNotes((prev) => ({ ...prev, [r.id]: e.target.value }))
-                    }
-                    placeholder="Catatan review SL (opsional)…"
-                    className="flex-1 min-w-[200px] h-9 px-3 rounded-lg border border-slate-300 text-xs"
-                  />
-                  <button
-                    type="button"
-                    disabled={busyId === r.id}
-                    onClick={() => decideCatalogRequest(r, false)}
-                    className="h-9 px-3.5 rounded-lg border border-red-300 text-red-700 text-xs font-semibold hover:bg-red-50 inline-flex items-center gap-1"
-                  >
-                    <XCircle className="w-3.5 h-3.5" /> Tolak
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyId === r.id}
-                    onClick={() => decideCatalogRequest(r, true)}
-                    className="h-9 px-4 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 inline-flex items-center gap-1"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" /> Setujui &amp; Terapkan
-                  </button>
-                </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       )}

@@ -20,6 +20,7 @@
     "@vitejs/plugin-react": "^6.3.1",
     "eslint": "^10.17.0",
     "express": "^4.21.2",
+    "html5-qrcode": "^2.3.9",
     "lucide-react": "^1.91.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

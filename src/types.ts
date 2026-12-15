@@ -29,7 +29,24 @@ export type UserRole =
   | 'STORE_LEADER'
   | 'OWNER'; // lihat saja: semua menu & cabang, tidak bisa mengubah apa pun
 
-export type ItemCategory = 'SPAREPART' | 'AKSESORIS' | 'GADGET' | 'SCRAP';
+export type ItemCategory =
+  | 'LAPTOP'
+  | 'HANDPHONE'
+  | 'AKSESORIS'
+  | 'CCTV'
+  | 'PARFUM'
+  | 'SCRAP'
+  | 'SEWA'
+  | 'PRINTER'
+  | 'SMARTWATCH'
+  | 'SPAREPART'
+  | 'VOUCHER'
+  | 'PERDANA'
+  | 'GADGET';
+
+export type ItemInventoryType = 'Persediaan' | 'Non Persediaan';
+
+export type ItemUnit = 'UNIT' | 'PCS';
 
 export type CatalogRequestType = 'ITEM_NEW' | 'SUPPLIER_NEW' | 'ACTIVATE' | 'RENAME';
 
@@ -74,12 +91,17 @@ export type StockByBranch = Record<string, number>;
 export interface InventoryItem {
   id: string;
   sku: string;
+  barcode?: string;
   name: string;
   category: ItemCategory;
+  itemType?: ItemInventoryType;
+  unit?: ItemUnit;
   brand: string;
   unitCompat: string;
   supplierName: string;
   price: number;
+  purchasePrice?: number;
+  sellingPrice?: number;
   active: boolean;
   rackLocation: string;
   stockByBranch: StockByBranch;
@@ -100,6 +122,15 @@ export interface Supplier {
   updatedAt?: unknown;
 }
 
+export interface CatalogRequestMessage {
+  id: string;
+  senderUid: string;
+  senderName: string;
+  senderRole: UserRole;
+  text: string;
+  createdAtIso: string;
+}
+
 export interface CatalogRequest {
   id: string;
   type: CatalogRequestType;
@@ -107,21 +138,30 @@ export interface CatalogRequest {
   targetItemId: string;
   newName: string;
   sku: string;
+  barcode?: string;
   category: string;
+  itemType?: ItemInventoryType;
+  unit?: ItemUnit;
   brand: string;
   supplierName: string;
   supplierCity: string;
   contactName: string;
+  supplierPaymentTerms?: string;
   price: number;
+  purchasePrice?: number;
+  sellingPrice?: number;
   targetActive: boolean;
   reason: string;
-  branch: BranchName;
-  status: 'PENDING_SL' | 'APPROVED' | 'REJECTED';
+  branch: string;
+  status: 'PENDING_SL' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
   requestedByUid: string;
   requestedByName: string;
   reviewedByUid: string;
   reviewedByName: string;
   reviewNote: string;
+  cancelledByName?: string;
+  cancelledAtIso?: string;
+  messages?: CatalogRequestMessage[];
   createdAt?: unknown;
   updatedAt?: unknown;
 }
