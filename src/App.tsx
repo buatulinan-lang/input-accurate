@@ -32,6 +32,16 @@ import {
   X,
 } from 'lucide-react';
 import { daysRemaining, formatRp, ROLE_LABELS, SUPERADMIN_EMAILS } from './constants';
+import {
+  extractConfiguredBranches,
+  GENERAL_SECRET_SLOT_ID,
+  getCurrentLocalSlotKey,
+  isSyncAllRunning,
+  publishConfiguredBranches,
+  runSyncAllBranches,
+  useConfiguredBranches,
+  useSyncSchedule,
+} from './accurateSync';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { CatalogRequestView } from './modules/CatalogRequestView';
 import { GoodsReceiptView } from './modules/GoodsReceiptView';
@@ -98,6 +108,7 @@ export function App() {
   const [staffProfiles, setStaffProfiles] = useState<StaffDirectoryEntry[]>([]);
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
   const [accurateSecrets, setAccurateSecrets] = useState<AccurateSecretRecord[]>([]);
+  const [secretsLoaded, setSecretsLoaded] = useState(false);
   const [dataLoading, setDataLoading] = useState(true);
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
@@ -178,7 +189,7 @@ export function App() {
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'inventory'), limit(150)),
+        query(collection(db, 'inventory'), limit(5000)),
         (snap) => {
           setInventory(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<InventoryItem, 'id'>) })));
           setDataLoading(false);
@@ -295,9 +306,10 @@ export function App() {
     }
 
     if (profileRole === 'SUPERADMIN') {
+      setSecretsLoaded(false);
       unsubs.push(
         onSnapshot(
-          query(collection(db, 'accurateSecrets'), limit(30)),
+          query(collection(db, 'accurateSecrets'), limit(200)),
           (snap) => {
             setAccurateSecrets(
               snap.docs.map((d) => ({
@@ -305,14 +317,97 @@ export function App() {
                 ...(d.data() as Omit<AccurateSecretRecord, 'id'>),
               }))
             );
+            setSecretsLoaded(true);
           },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'accurateSecrets')
+          (err) => {
+            setSecretsLoaded(true);
+            handleFirestoreError(err, OperationType.LIST, 'accurateSecrets');
+          }
         )
       );
     }
 
     return () => unsubs.forEach((u) => u());
   }, [authReady, profileUid, profileRole]);
+
+  // Daftar cabang yang memiliki Token API aktif (non-rahasia, dapat dibaca semua peran untuk Cek Stock All Cabang)
+  const { branches: sharedConfiguredBranches, loaded: sharedBranchesLoaded } =
+    useConfiguredBranches(Boolean(profile));
+
+  const liveConfiguredBranches = useMemo(
+    () => extractConfiguredBranches(accurateSecrets),
+    [accurateSecrets]
+  );
+
+  const configuredBranches = useMemo(() => {
+    if (profile?.role === 'SUPERADMIN' && secretsLoaded) {
+      return liveConfiguredBranches;
+    }
+    return sharedConfiguredBranches;
+  }, [profile?.role, secretsLoaded, liveConfiguredBranches, sharedConfiguredBranches]);
+
+  // Saat Superadmin membuka aplikasi atau mengubah Token API, publikasikan daftar nama cabang aktif (tanpa token)
+  useEffect(() => {
+    if (!profile || profile.role !== 'SUPERADMIN' || !secretsLoaded || !sharedBranchesLoaded) {
+      return;
+    }
+    const sigLive = JSON.stringify(liveConfiguredBranches);
+    const sigShared = JSON.stringify(sharedConfiguredBranches);
+    if (sigLive !== sigShared) {
+      void publishConfiguredBranches(liveConfiguredBranches, profile).catch(() => {
+        // abaikan jika jaringan sementara putus
+      });
+    }
+  }, [profile, secretsLoaded, sharedBranchesLoaded, liveConfiguredBranches, sharedConfiguredBranches]);
+
+  // Penjadwalan sinkronisasi Accurate otomatis (aktif selama sesi Superadmin terbuka)
+  const { schedule: syncSchedule } = useSyncSchedule(profile?.role === 'SUPERADMIN');
+  useEffect(() => {
+    if (!profile || profile.role !== 'SUPERADMIN' || !syncSchedule.enabled) return;
+    const generalOk = accurateSecrets.some(
+      (s) => s.slotId === GENERAL_SECRET_SLOT_ID && s.isConfigured
+    );
+    if (!generalOk) return;
+
+    const configuredTargets = accurateSecrets
+      .filter(
+        (s) =>
+          s.slotId !== GENERAL_SECRET_SLOT_ID &&
+          s.kind !== 'GENERAL_SECRET' &&
+          s.active !== false &&
+          s.isConfigured
+      )
+      .sort((a, b) => (Number(a.branchOrder) || 0) - (Number(b.branchOrder) || 0))
+      .map((s) => ({
+        slotId: s.slotId,
+        branchOrder: Number(s.branchOrder) || 0,
+        branchCode: s.branchCode || s.slotId.toUpperCase(),
+        branchName: s.branchName || s.slotId,
+        active: true,
+        saved: s,
+      }));
+
+    if (configuredTargets.length === 0) return;
+
+    const checkAndRun = () => {
+      if (isSyncAllRunning()) return;
+      const { slotKey, hhmm, day } = getCurrentLocalSlotKey();
+      if (!syncSchedule.days.includes(day)) return;
+      if (!syncSchedule.times.includes(hhmm)) return;
+      if (syncSchedule.lastRunSlotKey === slotKey) return;
+
+      void runSyncAllBranches({
+        targets: configuredTargets,
+        currentUser: profile,
+        source: 'SCHEDULED',
+        slotKey,
+      });
+    };
+
+    checkAndRun();
+    const timer = setInterval(checkAndRun, 20000);
+    return () => clearInterval(timer);
+  }, [profile, accurateSecrets, syncSchedule]);
 
   const effectiveRole: UserRole =
     profile?.role === 'SUPERADMIN' && rolePreview !== 'ALL'
@@ -439,7 +534,7 @@ export function App() {
         allowedRoles: ['SUPERADMIN'],
         items: [
           { key: 'superadmin-users', label: 'Akun Ibrahim & Prana Hadi', icon: ShieldCheck },
-          { key: 'accurate-secrets', label: 'Secret Key & Token Accurate Cabang', icon: KeyRound },
+          { key: 'accurate-secrets', label: 'Secret Key & Token Cabang MFlash', icon: KeyRound },
         ],
       },
     ];
@@ -558,7 +653,7 @@ export function App() {
     'open-pp': 'Cek PP Belum Jadi Faktur',
     'sl-approvals': 'Approval Terpadu Store Leader',
     'superadmin-users': 'Manajemen Superadmin & Peran',
-    'accurate-secrets': 'Secret Key General & Token API Cabang',
+    'accurate-secrets': 'Secret Key & Token Cabang MFlash',
   };
 
   return (
@@ -1031,13 +1126,18 @@ export function App() {
           )}
 
           {activeNav === 'stock-all' && (
-            <StockAllView inventory={inventory} loading={dataLoading} />
+            <StockAllView
+              inventory={inventory}
+              loading={dataLoading}
+              configuredBranches={configuredBranches}
+            />
           )}
 
           {activeNav === 'branch-spareparts' && (
             <StockAllView
               inventory={inventory}
               loading={dataLoading}
+              configuredBranches={configuredBranches}
               sparepartBranchScope={profile.branch}
               allowBranchSwitch={profile.role === 'SUPERADMIN' || profile.role === 'STORE_LEADER' || profile.role === 'OWNER'}
               onQuickRequestRestock={() => setActiveNav('purchase-orders')}
