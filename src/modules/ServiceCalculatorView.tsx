@@ -335,6 +335,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
       [Boolean(technicianName), 'Teknisi penanggung jawab dipilih'],
       [Boolean(dueDate), 'Due date pengerjaan terisi'],
       [accessories.length > 0, 'Kelengkapan unit dipilih'],
+      [notes.trim().length > 0, 'Keterangan / keluhan customer terisi'],
       [!calc.jasaKurang, `Harga jasa minimal ${formatRp(calc.jasaMinimal)} (sesuai kalkulator)`],
     ];
     const kirimAcc =
@@ -370,6 +371,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
   }, [
     customerName,
     customerPhone,
+    notes,
     unitModel,
     technicianName,
     dueDate,

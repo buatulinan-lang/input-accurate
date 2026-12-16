@@ -108,6 +108,9 @@ export interface InventoryItem {
   stockByBranch: StockByBranch;
   // kode barang di tiap database Accurate cabang (kunci sama dengan stockByBranch); satu barang = satu nama
   skuByBranch?: Record<string, string>;
+  // harga modal (HPP rata-rata Accurate) — terakhir & per database cabang
+  cost?: number;
+  costByBranch?: Record<string, number>;
   updatedByUid: string;
   updatedAt?: unknown;
 }

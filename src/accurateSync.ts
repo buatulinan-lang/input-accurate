@@ -400,7 +400,7 @@ export async function syncBranchSlot(
       // Acuan barang = NAMA, bukan kode: kode barang tiap database Accurate cabang berbeda, dan kode yang sama
       // bisa berarti barang lain di database lain. Satu nama = satu dokumen; kode per cabang di skuByBranch.
       const stockKey = /data lama/i.test(resolvedName) ? 'Data Lama' : resolvedName;
-      const perNama = new Map<string, { nama: string; sku: string; qty: number; price: number; category: string; categoryAccurate: string; active: boolean }>();
+      const perNama = new Map<string, { nama: string; sku: string; qty: number; price: number; category: string; categoryAccurate: string; cost: number; active: boolean }>();
       for (const item of rawItems.slice(0, 8000)) {
         const sku = String(item.sku || '').trim().toUpperCase();
         const nama = String(item.name || '').replace(/\s+/g, ' ').trim().slice(0, 120);
@@ -421,6 +421,7 @@ export async function syncBranchSlot(
           price: Math.max(0, Number(item.price) || 0),
           category: String(item.category || 'SPAREPART'),
           categoryAccurate: String((item as { categoryAccurate?: string }).categoryAccurate || ''),
+          cost: Math.max(0, Number((item as { cost?: number }).cost) || 0),
           active: item.active !== false,
         });
       }
@@ -436,6 +437,8 @@ export async function syncBranchSlot(
             category: it.category,
             // kategori barang asli di Accurate (mis. HANDPHONE, LAPTOP, PARFUM)
             ...(it.categoryAccurate ? { categoryAccurate: it.categoryAccurate } : {}),
+            // harga modal dari Accurate (HPP rata-rata)
+            ...(it.cost > 0 ? { cost: it.cost, costByBranch: { [stockKey]: it.cost } } : {}),
             brand: 'Accurate',
             unitCompat: '-',
             supplierName: 'Accurate Online',

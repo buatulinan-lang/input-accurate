@@ -388,7 +388,7 @@ export const StockAllView: React.FC<Props> = ({
                   <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-600">
                     <th className="py-3 px-4">Barang &amp; SKU</th>
                     <th className="py-3 px-4">Detail</th>
-                    <th className="py-3 px-4 text-right">Harga</th>
+                    <th className="py-3 px-4 text-right">Harga Modal</th>
                     {isTechSparepartMode ? (
                       <>
                         <th className="py-3 px-4">Rak</th>
@@ -454,7 +454,7 @@ export const StockAllView: React.FC<Props> = ({
                           </div>
                         </td>
                         <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
-                          {formatRp(item.price)}
+                          {formatRp(item.cost ?? 0)}
                         </td>
 
                         {isTechSparepartMode ? (
