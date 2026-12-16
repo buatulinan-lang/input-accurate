@@ -88,6 +88,7 @@ const REQUEST_CATEGORIES: ItemCategory[] = [
   'SPAREPART',
   'VOUCHER',
   'PERDANA',
+  'PENDAPATAN JASA QC',
 ];
 
 const ITEM_TYPES: ItemInventoryType[] = ['Persediaan', 'Non Persediaan'];

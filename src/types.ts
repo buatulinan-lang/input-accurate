@@ -42,6 +42,7 @@ export type ItemCategory =
   | 'SPAREPART'
   | 'VOUCHER'
   | 'PERDANA'
+  | 'PENDAPATAN JASA QC'
   | 'GADGET';
 
 export type ItemInventoryType = 'Persediaan' | 'Non Persediaan';

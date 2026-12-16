@@ -287,6 +287,7 @@ export const SLApprovalCenterView: React.FC<ApprovalProps> = ({
             'SPAREPART',
             'VOUCHER',
             'PERDANA',
+            'PENDAPATAN JASA QC',
             'GADGET',
           ];
           const cat: ItemCategory = validCategories.includes(req.category as ItemCategory)
