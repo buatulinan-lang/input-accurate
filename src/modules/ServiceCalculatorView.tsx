@@ -22,7 +22,7 @@ import {
   WORK_STATUSES,
 } from '../constants';
 import { formatDbError, patchRecord, upsertRecord } from '../dbClient';
-import { cariJasaDiCabang, useJasaCabang, useKodeAccurate } from '../kodeAccurate';
+import { JASA_STANDAR, QC_STANDAR, cariJasaDiCabang, useJasaCabang, useKodeAccurate } from '../kodeAccurate';
 import {
   callInaccApi,
   isInaccApiConfigured,
@@ -137,8 +137,8 @@ export const ServiceCalculatorView: React.FC<Props> = ({
   const kodeAcc = useKodeAccurate();
   // kode jasa tiap database Accurate berbeda → daftar jasa dibaca dari database cabang yang dipilih
   const jasaCabang = useJasaCabang(branch);
-  const jasaAcc = cariJasaDiCabang(kodeAcc.jasa[damageType], jasaCabang.daftar);
-  const qcAcc = cariJasaDiCabang(kodeAcc.qc, jasaCabang.daftar);
+  const jasaAcc = cariJasaDiCabang(kodeAcc.jasa[damageType], jasaCabang.daftar, JASA_STANDAR[damageType]);
+  const qcAcc = cariJasaDiCabang(kodeAcc.qc, jasaCabang.daftar, QC_STANDAR);
   const [accurateQuery, setAccurateQuery] = useState('');
   const [accurateSearching, setAccurateSearching] = useState(false);
   const [accurateResults, setAccurateResults] = useState<AccurateCustomer[]>([]);
@@ -342,14 +342,16 @@ export const ServiceCalculatorView: React.FC<Props> = ({
       (tab === 'NEW_PP' || Boolean(serviceOrders.find((o) => o.id === selectedPpId)?.accurateSynced));
     if (kirimAcc) {
       if (tab === 'NEW_PP') checks.push([Boolean(selectedAccurateCustomer), 'Customer dipilih dari daftar pelanggan Accurate']);
-      if (calc.serviceFee > 0)
-        checks.push([
-          Boolean(jasaAcc),
-          kodeAcc.jasa[activePreset.label]
-            ? `Jasa "${kodeAcc.jasa[activePreset.label].nama}" ada di Accurate cabang ${branch}`
-            : `Jasa Accurate untuk ${activePreset.label} sudah diatur`,
-        ]);
-      if (calc.qcFee > 0) checks.push([Boolean(qcAcc), `JASA QC MFLASH CARE ada di Accurate cabang ${branch}`]);
+      const ketJasa = (ketemu: { name: string } | undefined, apa: string) =>
+        ketemu
+          ? `${apa}: ${ketemu.name} (Accurate ${branch})`
+          : jasaCabang.memuat
+          ? `Memuat daftar jasa Accurate cabang ${branch}…`
+          : jasaCabang.galat
+          ? `Daftar jasa Accurate ${branch} gagal dibaca: ${jasaCabang.galat}`
+          : `${apa} tidak ditemukan di Accurate cabang ${branch}`;
+      if (calc.serviceFee > 0) checks.push([Boolean(jasaAcc), ketJasa(jasaAcc, `Jasa ${activePreset.label}`)]);
+      if (calc.qcFee > 0) checks.push([Boolean(qcAcc), ketJasa(qcAcc, 'JASA QC')]);
       if (calc.tier) checks.push([infoBundling.every((b) => b.stok > 0 || b.ganti), 'Stok barang bundling ada (atau sudah dipilih pengganti)']);
     }
     if (needFakturChecks) {
@@ -385,6 +387,8 @@ export const ServiceCalculatorView: React.FC<Props> = ({
     jasaAcc,
     qcAcc,
     branch,
+    jasaCabang.memuat,
+    jasaCabang.galat,
     serviceOrders,
     selectedPpId,
   ]);

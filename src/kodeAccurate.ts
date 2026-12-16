@@ -63,10 +63,36 @@ export function useJasaCabang(cabang: string): { daftar: JasaAccurate[]; memuat:
   }, [cabang]);
   return st;
 }
+// Nama barang jasa standar MFlash di Accurate (sama di semua database cabang; kodenya berbeda per database).
+// Diambil dari faktur penjualan 30 hari terakhir. Dipakai bila superadmin belum memilih jasa sendiri.
+export const JASA_STANDAR: Record<string, string[]> = {
+  LCD: ['JS HP LCD - INTERFACE'],
+  Baterai: ['JS HP BATERAI - INTERFACE'],
+  'Konektor cas': ['JS HP PAPAN CAS - NORMAL'],
+  Kamera: ['JS HP KAMERA - NORMAL'],
+  'Tombol / Flexible': ['JS HP FLEXBILE - NORMAL', 'JS HP FLEXIBLE - NORMAL'],
+  'Flexible Z Series': ['JS ALL Z & S SERIES - NORMAL', 'JS HP ALL Z & S SERIES - NORMAL'],
+  'Back glass': ['JS HP BACKDOOR - NORMAL'],
+  'Keyboard Laptop': ['JS LP KEYBOARD - NORMAL', 'JS LP KEYBOARD - INTERFACE'],
+  'SSD / RAM Upgrade': ['JS LP GANTI SSD - INTERFACE', 'JS LP GANTI RAM - INTERFACE'],
+  'Mati total (Cek)': ['JS HP - MATI TOTAL'],
+  'Ganti mesin / IC': ['JS HP GANTI MESIN - NORMAL', 'JS HP - MATI TOTAL'],
+  'Software / Flashing': ['JS HP SOFTWARE - NORMAL'],
+};
+export const QC_STANDAR = ['JASA QC', 'JASA QC MFLASH CARE'];
+
 const normal = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
-// Kode jasa tiap database berbeda: yang disimpan adalah NAMA jasanya, lalu dicari kodenya di database cabang
-export function cariJasaDiCabang(simpanan: KodeBarang | undefined, daftar: JasaAccurate[]): JasaAccurate | undefined {
-  if (!simpanan) return undefined;
-  const n = normal(simpanan.nama || '');
-  return daftar.find((x) => normal(x.name) === n);
+// Kode jasa tiap database berbeda: yang dicocokkan adalah NAMA jasanya, lalu dicari kodenya di database cabang.
+// Urutan: pilihan superadmin (bila ada) → nama standar MFlash.
+export function cariJasaDiCabang(
+  simpanan: KodeBarang | undefined,
+  daftar: JasaAccurate[],
+  standar: string[] = []
+): JasaAccurate | undefined {
+  const calon = [simpanan?.nama, ...standar].filter((x): x is string => Boolean(x)).map(normal);
+  for (const n of calon) {
+    const ketemu = daftar.find((x) => normal(x.name) === n);
+    if (ketemu) return ketemu;
+  }
+  return undefined;
 }
