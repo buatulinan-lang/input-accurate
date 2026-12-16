@@ -346,9 +346,9 @@ export const ServiceCalculatorView: React.FC<Props> = ({
         ketemu
           ? `${apa}: ${ketemu.name} (Accurate ${branch})`
           : jasaCabang.memuat
-          ? `Memuat daftar jasa Accurate cabang ${branch}…`
+          ? `${apa}: memuat daftar jasa Accurate cabang ${branch}…`
           : jasaCabang.galat
-          ? `Daftar jasa Accurate ${branch} gagal dibaca: ${jasaCabang.galat}`
+          ? `${apa}: daftar jasa Accurate ${branch} gagal dibaca (${jasaCabang.galat})`
           : `${apa} tidak ditemukan di Accurate cabang ${branch}`;
       if (calc.serviceFee > 0) checks.push([Boolean(jasaAcc), ketJasa(jasaAcc, `Jasa ${activePreset.label}`)]);
       if (calc.qcFee > 0) checks.push([Boolean(qcAcc), ketJasa(qcAcc, 'JASA QC')]);
@@ -1350,9 +1350,9 @@ export const ServiceCalculatorView: React.FC<Props> = ({
             </div>
 
             <div className="space-y-2.5">
-              {sopChecks.map(([ok, label]) => (
+              {sopChecks.map(([ok, label], i) => (
                 <div
-                  key={label}
+                  key={`${i}-${label}`}
                   className={`flex items-start gap-2 text-xs ${
                     ok ? 'text-slate-700' : 'text-red-700 font-medium'
                   }`}
