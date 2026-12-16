@@ -189,7 +189,7 @@ export function App() {
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'inventory'), limit(5000)),
+        query(collection(db, 'inventory'), limit(60000)), // stok per NAMA barang (~30 ribu baris)
         (snap) => {
           setInventory(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<InventoryItem, 'id'>) })));
           setDataLoading(false);
