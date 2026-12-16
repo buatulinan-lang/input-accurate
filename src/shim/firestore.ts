@@ -120,24 +120,30 @@ export async function getDocs(q: Query | CollectionReference) {
     const j = await panggilServer('vault_status', {});
     return new QuerySnap((j.hasil ?? []).map((d: any) => new DocSnap(d.slotId, { ...d, updatedAt: d.updatedAt ? { __ts: d.updatedAt } : null }, doc(null, KOLEKSI_BRANKAS, d.slotId))));
   }
-  // Supabase mengembalikan maks. 1.000 baris per permintaan: halaman pertama + jumlah total,
-  // sisanya diambil paralel. Baris yang dihapus (lunak) disaring langsung di server.
+  // Supabase mengembalikan maks. 1.000 baris per permintaan. Koleksi kecil (batas ≤ 1.000): satu permintaan, terbaru dulu.
+  // Koleksi besar (stok ~30 ribu baris): dibaca per halaman berurutan memakai id (tanpa offset, supaya tidak timeout).
+  // Baris yang dihapus (lunak) disaring langsung di server.
   const max = 'max' in q && q.max ? q.max : 20000;
-  const dasar = () =>
-    supabase.from('hub_docs').select('id,data', { count: 'exact' }).eq('koleksi', q.koleksi)
+  const data: Array<{ id: string; data: unknown }> = [];
+  if (max <= 1000) {
+    const { data: hal, error } = await supabase.from('hub_docs').select('id,data').eq('koleksi', q.koleksi)
       .or('data->>deleted.is.null,data->>deleted.neq.true')
-      .order('diubah', { ascending: false }).order('id');
-  const pertama = await dasar().range(0, Math.min(1000, max) - 1);
-  gagal(pertama.error, 'list', q.koleksi);
-  const data: Array<{ id: string; data: unknown }> = [...(pertama.data ?? [])];
-  const total = Math.min(max, pertama.count ?? data.length);
-  const sisa: Array<[number, number]> = [];
-  for (let dari = 1000; dari < total; dari += 1000) sisa.push([dari, Math.min(dari + 1000, total) - 1]);
-  for (let i = 0; i < sisa.length; i += 6) {
-    const hasil = await Promise.all(sisa.slice(i, i + 6).map(([a, b]) => dasar().range(a, b)));
-    for (const h of hasil) {
-      gagal(h.error, 'list', q.koleksi);
-      data.push(...(h.data ?? []));
+      .order('diubah', { ascending: false }).order('id').limit(max);
+    gagal(error, 'list', q.koleksi);
+    data.push(...(hal ?? []));
+  } else {
+    let terakhir = '';
+    while (data.length < max) {
+      let kueri = supabase.from('hub_docs').select('id,data').eq('koleksi', q.koleksi)
+        .or('data->>deleted.is.null,data->>deleted.neq.true')
+        .order('id').limit(1000);
+      if (terakhir) kueri = kueri.gt('id', terakhir);
+      const { data: hal, error } = await kueri;
+      gagal(error, 'list', q.koleksi);
+      if (!hal || !hal.length) break;
+      data.push(...hal);
+      terakhir = hal[hal.length - 1].id;
+      if (hal.length < 1000) break;
     }
   }
   const visible = data.filter((d) => !isSoftDeleted(d.data as Record<string, unknown>));
