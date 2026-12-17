@@ -8,6 +8,8 @@ import {
   Plus,
   Search,
   Trash2,
+  EyeOff,
+  Eye,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -128,6 +130,12 @@ export const ServiceCalculatorView: React.FC<Props> = ({
   const [scanInput, setScanInput] = useState('');
   const [cariSemua, setCariSemua] = useState(false);
   const [notes, setNotes] = useState('');
+  // Faktur: diskon per nota (Rp / %), PPN (harga sudah termasuk PPN), item yang di-hide dari cetakan faktur
+  const [diskonMode, setDiskonMode] = useState<'rp' | 'persen'>('rp');
+  const [diskonNilai, setDiskonNilai] = useState('');
+  const [ppn, setPpn] = useState(false);
+  const [sembunyi, setSembunyi] = useState<string[]>([]);
+  const toggleSembunyi = (k: string) => setSembunyi((s) => (s.includes(k) ? s.filter((x) => x !== k) : [...s, k]));
 
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ ok?: boolean; text: string } | null>(null);
@@ -227,6 +235,11 @@ export const ServiceCalculatorView: React.FC<Props> = ({
   }, [scanInput, inventory, activePreset, cariSemua, branch]);
 
 
+  // Benefit tambahan = aksesoris kecil yang harganya jadi pengurang JASA QC
+  const isBenefitItem = (item: InventoryItem) =>
+    item.category === 'AKSESORIS' &&
+    ((category === 'SERVICE HP' && item.price < 5000) || (category === 'SERVICE LAPTOP' && item.price < 10000));
+
   const calc = useMemo(() => {
     const jasaMinimal = activePreset.fee;
     const serviceFee = jasaManual.trim() === '' ? jasaMinimal : Math.max(0, Math.round(Number(jasaManual) || 0));
@@ -245,10 +258,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
         partsTotal += item.price;
         hasSparepart = true;
       } else if (item.category === 'AKSESORIS') {
-        const isBen =
-          (category === 'SERVICE HP' && item.price < 5000) ||
-          (category === 'SERVICE LAPTOP' && item.price < 10000);
-        if (isBen) {
+        if (isBenefitItem(item)) {
           benefitDiscount += item.price;
         } else {
           bundlingTotal += item.price;
@@ -288,6 +298,15 @@ export const ServiceCalculatorView: React.FC<Props> = ({
       hasBundling,
     };
   }, [activePreset, scannedSkus, inventory, category, pilihBundling, jasaManual, branch]);
+
+  // Nilai faktur setelah diskon per nota
+  const nota = useMemo(() => {
+    const n = Math.max(0, Math.round(Number(diskonNilai) || 0));
+    const persen = diskonMode === 'persen' ? Math.min(100, n) : 0;
+    const rp = diskonMode === 'rp' ? Math.min(n, calc.totalAmount) : 0;
+    const diskonRp = persen > 0 ? Math.round((calc.totalAmount * persen) / 100) : rp;
+    return { persen, rp, diskonRp, totalBersih: Math.max(0, calc.totalAmount - diskonRp), qcDiskon: Math.max(0, calc.rawQc - calc.qcFee) };
+  }, [diskonNilai, diskonMode, calc.totalAmount, calc.rawQc, calc.qcFee]);
 
   // Bundling: cek stok barang utama; kalau kosong boleh diganti aksesoris lain yang harganya selisih ≤ Rp 10rb
   const infoBundling = useMemo(
@@ -352,7 +371,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
           ? `${apa}: daftar jasa Accurate ${branch} gagal dibaca (${jasaCabang.galat})`
           : `${apa} tidak ditemukan di Accurate cabang ${branch}`;
       if (calc.serviceFee > 0) checks.push([Boolean(jasaAcc), ketJasa(jasaAcc, `Jasa ${activePreset.label}`)]);
-      if (calc.qcFee > 0) checks.push([Boolean(qcAcc), ketJasa(qcAcc, 'JASA QC')]);
+      if (calc.rawQc > 0) checks.push([Boolean(qcAcc), ketJasa(qcAcc, 'JASA QC')]);
       if (calc.tier) checks.push([infoBundling.every((b) => b.stok > 0 || b.ganti), 'Stok barang bundling ada (atau sudah dipilih pengganti)']);
     }
     if (needFakturChecks) {
@@ -363,7 +382,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
         checks.push([calc.hasBundling, 'Bundling aksesoris SOP (nota > Rp 50.000)']);
       }
       checks.push([
-        (Number(dpAmount) || 0) <= calc.totalAmount,
+        (Number(dpAmount) || 0) <= nota.totalBersih,
         'DP tidak melebihi total nota',
       ]);
     }
@@ -381,6 +400,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
     activePreset,
     calc,
     dpAmount,
+    nota.totalBersih,
     accurateAvailable,
     sendToAccurate,
     selectedAccurateCustomer,
@@ -431,35 +451,61 @@ export const ServiceCalculatorView: React.FC<Props> = ({
     setAccessories(order.accessories.length > 0 ? order.accessories : ['Unit saja']);
     setScannedSkus(order.scannedSkus || []);
     setNotes(order.notes || '');
+    const o = order as ServiceOrder & { fakturSembunyi?: string[]; diskonNota?: { rp?: number; persen?: number }; ppn?: boolean };
+    setSembunyi(o.fakturSembunyi ?? []);
+    setDiskonMode(o.diskonNota?.persen ? 'persen' : 'rp');
+    setDiskonNilai(o.diskonNota?.persen ? String(o.diskonNota.persen) : o.diskonNota?.rp ? String(o.diskonNota.rp) : '');
+    setPpn(o.ppn === true);
     setFeedback(null);
   }
 
   // Baris barang untuk Accurate: kode jasa & QC dari pengaturan "Kode Jasa Accurate" (bukan kode karangan),
   // sparepart/aksesoris memakai kode barang Accurate hasil scan.
-  function buildAccurateItemsList(): Array<{ kode: string; nama: string; harga: number }> {
-    const list: Array<{ kode: string; nama: string; harga: number }> = [];
-    // kode jasa & QC diambil dari database Accurate cabang tujuan (dicocokkan dari nama jasa)
+  // Baris barang untuk Accurate. items = baris Pengiriman Pesanan (semua barang, stok terpotong);
+  // itemsFaktur = baris Faktur: JASA QC penuh dengan benefit sebagai diskon baris, item yang di-hide tidak tercetak
+  // dan harganya dipindah ke baris jasa (total nota tetap).
+  type Baris = { kode: string; nama: string; harga: number; diskon?: number; key?: string };
+  function buildBarisAccurate(): { items: Baris[]; itemsFaktur: Baris[] } {
+    const pp: Baris[] = [];
+    const fk: Baris[] = [];
+    let pindah = 0;
     if (calc.serviceFee > 0) {
       if (!jasaAcc) throw new Error(`Jasa untuk "${activePreset.label}" tidak ditemukan di Accurate cabang ${branch} (menu Secret Key & Token → Kode Jasa Accurate).`);
-      list.push({ kode: jasaAcc.no, nama: jasaAcc.name, harga: calc.serviceFee });
+      pp.push({ kode: jasaAcc.no, nama: jasaAcc.name, harga: calc.serviceFee });
+      fk.push({ kode: jasaAcc.no, nama: jasaAcc.name, harga: calc.serviceFee, key: 'jasa' });
     }
-    if (calc.qcFee > 0) {
+    if (calc.rawQc > 0) {
       if (!qcAcc) throw new Error(`JASA QC MFLASH CARE tidak ditemukan di Accurate cabang ${branch}.`);
-      list.push({ kode: qcAcc.no, nama: qcAcc.name, harga: calc.qcFee });
+      if (calc.qcFee > 0) pp.push({ kode: qcAcc.no, nama: qcAcc.name, harga: calc.qcFee });
+      fk.push({ kode: qcAcc.no, nama: qcAcc.name, harga: calc.rawQc, ...(nota.qcDiskon > 0 ? { diskon: nota.qcDiskon } : {}) });
     }
-    for (const sku of scannedSkus) {
-      const item = cariItemKode(inventory, sku, branch);
-      if (!item) continue;
-      list.push({ kode: kodeDi(item, branch), nama: item.name, harga: item.price });
+    // benefit tambahan tepat di bawah JASA QC, lalu sparepart & aksesoris lain
+    const urut = scannedSkus
+      .map((sku) => ({ sku, item: cariItemKode(inventory, sku, branch) }))
+      .filter((x): x is { sku: string; item: InventoryItem } => Boolean(x.item))
+      .sort((x, y) => Number(isBenefitItem(y.item)) - Number(isBenefitItem(x.item)));
+    for (const { sku, item } of urut) {
+      const baris = { kode: kodeDi(item, branch), nama: item.name, harga: item.price };
+      pp.push(baris);
+      if (sembunyi.includes(sku)) pindah += baris.harga;
+      else fk.push(baris);
     }
     calc.produkBundling.forEach((p, i) => {
       // kode = barang di database cabang ini; stok kosong → aksesoris pengganti (harga di nota tetap harga bundling)
       const b = infoBundling[i];
       const pakai = b?.stok > 0 ? b.item : b?.ganti;
       if (!pakai) throw new Error(`Stok "${PRODUK_BUNDLING[p].nama}" di cabang ${branch} kosong — pilih aksesoris pengganti dulu.`);
-      list.push({ kode: kodeDi(pakai, branch), nama: pakai.name, harga: calc.hargaBundling[i] });
+      const baris = { kode: kodeDi(pakai, branch), nama: pakai.name, harga: calc.hargaBundling[i] };
+      pp.push(baris);
+      if (sembunyi.includes(`b-${i}`)) pindah += baris.harga;
+      else fk.push(baris);
     });
-    return list;
+    if (pindah > 0) {
+      const jasa = fk.find((x) => x.key === 'jasa');
+      if (!jasa) throw new Error('Item yang di-hide butuh baris jasa untuk menampung harganya.');
+      jasa.harga += pindah;
+    }
+    return { items: pp, itemsFaktur: fk.map(({ key: _k, ...r }) => r) };
   }
 
   async function handleSave(e: React.FormEvent) {
@@ -484,8 +530,10 @@ export const ServiceCalculatorView: React.FC<Props> = ({
               ppId: currentOrder.accurateDocId,
               status: workStatus,
               kerusakan: damageType,
-              items: buildAccurateItemsList(),
-              total: calc.totalAmount,
+              ...buildBarisAccurate(),
+              diskonNota: { rp: nota.rp, persen: nota.persen },
+              ppn,
+              total: nota.totalBersih,
             });
             syncedFpNo = accRes.faktur?.no || accRes.no || '';
             if (syncedFpNo) {
@@ -511,6 +559,9 @@ export const ServiceCalculatorView: React.FC<Props> = ({
           benefitDiscount: calc.benefitDiscount,
           totalAmount: calc.totalAmount,
           scannedSkus,
+          fakturSembunyi: sembunyi,
+          diskonNota: { rp: nota.rp, persen: nota.persen },
+          ppn,
           notes: notes.trim().slice(0, 400),
           ...(syncedFpNo ? { fpNumber: syncedFpNo, status: 'INVOICED' } : { status: 'PENDING_SL' }),
         });
@@ -574,13 +625,15 @@ export const ServiceCalculatorView: React.FC<Props> = ({
               kl: accessories,
               ket: cleanNotes,
             },
-            items: buildAccurateItemsList(),
-            total: calc.totalAmount,
+            ...buildBarisAccurate(),
+            diskonNota: { rp: nota.rp, persen: nota.persen },
+            ppn,
+            total: nota.totalBersih,
           };
 
           const accRes = await callInaccApi<InaccSubmitPPResult>(aksi, accuratePayload);
           accurateDocId = accRes.pp?.dok?.id || accRes.dok?.id || '';
-          savedPayload = { ...accuratePayload, items: undefined, total: undefined, pin: undefined };
+          savedPayload = { ...accuratePayload, items: undefined, itemsFaktur: undefined, total: undefined, pin: undefined };
           const resolvedPp = accRes.pp?.no || accRes.no || '';
           const resolvedFp = accRes.faktur?.no || '';
           if (resolvedPp) ppNumber = resolvedPp;
@@ -591,11 +644,13 @@ export const ServiceCalculatorView: React.FC<Props> = ({
             }
           }
           accurateSynced = true;
-          accurateNotice = resolvedFp
+          const dpHasil = accRes.pp?.dp ?? accRes.dp;
+          const dpNotice = dpHasil?.no ? ` Faktur Uang Muka ${dpHasil.no}.` : dpHasil?.galat ? ` (Faktur Uang Muka gagal: ${dpHasil.galat})` : '';
+          accurateNotice = (resolvedFp
             ? ` Terkirim ke Accurate: PP ${ppNumber} & Faktur ${resolvedFp}.`
             : accRes.menunggu || accRes.faktur?.menunggu
             ? ` Terkirim ke Accurate: PP ${ppNumber} (Faktur menunggu persetujuan SL).`
-            : ` Terkirim ke Accurate sebagai ${ppNumber}.`;
+            : ` Terkirim ke Accurate sebagai ${ppNumber}.`) + dpNotice;
         }
 
         await upsertRecord('serviceOrders', id, {
@@ -620,6 +675,9 @@ export const ServiceCalculatorView: React.FC<Props> = ({
           benefitDiscount: calc.benefitDiscount,
           totalAmount: calc.totalAmount,
           scannedSkus,
+          fakturSembunyi: sembunyi,
+          diskonNota: { rp: nota.rp, persen: nota.persen },
+          ppn,
           accessories,
           notes: cleanNotes,
           techNotes: '',
@@ -652,6 +710,9 @@ export const ServiceCalculatorView: React.FC<Props> = ({
       setJasaManual('');
       setPengganti({});
       setNotes('');
+      setSembunyi([]);
+      setDiskonNilai('');
+      setPpn(false);
       setDpAmount('0');
       setSelectedAccurateCustomer(null);
       setAccurateQuery('');
@@ -1098,6 +1159,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                     DP (Rp)
                   </label>
+                  <p className="text-[11px] text-slate-500 mb-1">Dibuat sebagai Faktur Uang Muka terpisah, lalu dipotongkan di faktur pelunasan.</p>
                   <input
                     type="number"
                     min={0}
@@ -1227,27 +1289,46 @@ export const ServiceCalculatorView: React.FC<Props> = ({
                       <td className="py-2.5 font-semibold text-slate-900">JASA QC MFLASH CARE</td>
                       <td className="py-2.5 text-xs text-slate-500">
                         {activePreset.isZSeries ? 'Otomatis 30% Z-Series' : 'Otomatis 10% jasa'}
-                        {calc.benefitDiscount > 0
-                          ? ` − Benefit ${formatRp(calc.benefitDiscount)}`
-                          : ''}
                       </td>
                       <td className="py-2.5 text-right font-mono tabular-nums">
-                        {formatRp(calc.qcFee)}
+                        {formatRp(calc.rawQc)}
                       </td>
                     </tr>
                   )}
-                  {scannedSkus.map((sku) => {
-                    const item = cariItemKode(inventory, sku, branch);
-                    if (!item) return null;
+                  {calc.rawQc > 0 && nota.qcDiskon > 0 && (
+                    <tr>
+                      <td className="py-1.5 pl-4 text-xs text-slate-700">Benefit tambahan</td>
+                      <td className="py-1.5 text-xs text-slate-500">Pengurang JASA QC (diskon baris QC di faktur)</td>
+                      <td className="py-1.5 text-right font-mono tabular-nums text-xs text-slate-700">
+                        −{formatRp(nota.qcDiskon)}
+                      </td>
+                    </tr>
+                  )}
+                  {scannedSkus
+                    .map((sku) => ({ sku, item: cariItemKode(inventory, sku, branch) }))
+                    .filter((x): x is { sku: string; item: InventoryItem } => Boolean(x.item))
+                    .sort((x, y) => Number(isBenefitItem(y.item)) - Number(isBenefitItem(x.item)))
+                    .map(({ sku, item }) => {
+                    const hide = sembunyi.includes(sku);
                     return (
-                      <tr key={sku}>
-                        <td className="py-2.5 font-semibold text-slate-900">
+                      <tr key={sku} className={hide ? 'text-slate-400' : ''}>
+                        <td className={`py-2.5 font-semibold ${hide ? 'text-slate-400' : 'text-slate-900'} ${isBenefitItem(item) ? 'pl-4' : ''}`}>
                           {item.name}
                           <div className="text-xs font-mono text-slate-500">{kodeDi(item, branch)}</div>
+                          {hide && <div className="text-[11px] font-normal text-slate-500">Tidak dicetak di faktur · harga masuk ke jasa</div>}
                         </td>
-                        <td className="py-2.5 text-xs text-slate-600">{item.category}</td>
+                        <td className="py-2.5 text-xs text-slate-600">{isBenefitItem(item) ? 'Benefit tambahan' : item.category}</td>
                         <td className="py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
                           {formatRp(item.price)}
+                          <button
+                            type="button"
+                            onClick={() => toggleSembunyi(sku)}
+                            aria-label={hide ? `Tampilkan ${item.name} di faktur` : `Sembunyikan ${item.name} dari faktur`}
+                            title={hide ? 'Tampilkan di faktur' : 'Sembunyikan dari faktur'}
+                            className={`ml-2 align-middle ${hide ? 'text-slate-900' : 'text-slate-400 hover:text-slate-900'}`}
+                          >
+                            {hide ? <EyeOff className="w-3.5 h-3.5 inline" /> : <Eye className="w-3.5 h-3.5 inline" />}
+                          </button>
                           <button
                             type="button"
                             onClick={() =>
@@ -1291,8 +1372,22 @@ export const ServiceCalculatorView: React.FC<Props> = ({
                               ) : (
                                 <span className="text-xs text-slate-800">{PRODUK_BUNDLING[calc.produkBundling[i]].nama}</span>
                               )}
-                              <span className="font-mono tabular-nums text-xs whitespace-nowrap">{formatRp(calc.hargaBundling[i])}</span>
+                              <span className={`font-mono tabular-nums text-xs whitespace-nowrap ${sembunyi.includes(`b-${i}`) ? 'text-slate-400' : ''}`}>
+                                {formatRp(calc.hargaBundling[i])}
+                                <button
+                                  type="button"
+                                  onClick={() => toggleSembunyi(`b-${i}`)}
+                                  aria-label={sembunyi.includes(`b-${i}`) ? 'Tampilkan di faktur' : 'Sembunyikan dari faktur'}
+                                  title={sembunyi.includes(`b-${i}`) ? 'Tampilkan di faktur' : 'Sembunyikan dari faktur'}
+                                  className={`ml-2 align-middle ${sembunyi.includes(`b-${i}`) ? 'text-slate-900' : 'text-slate-400 hover:text-slate-900'}`}
+                                >
+                                  {sembunyi.includes(`b-${i}`) ? <EyeOff className="w-3.5 h-3.5 inline" /> : <Eye className="w-3.5 h-3.5 inline" />}
+                                </button>
+                              </span>
                             </div>
+                            {sembunyi.includes(`b-${i}`) && (
+                              <div className="ml-2 text-[11px] text-slate-500">Tidak dicetak di faktur · harga masuk ke jasa</div>
+                            )}
                             {infoBundling[i] && infoBundling[i].stok > 0 && infoBundling[i].item && (
                               <div className="ml-2 mb-1 text-[11px] text-slate-500">
                                 {infoBundling[i].item!.name} · kode {infoBundling[i].kode} · stok {branch} {infoBundling[i].stok}
@@ -1331,10 +1426,60 @@ export const ServiceCalculatorView: React.FC<Props> = ({
                 <tfoot>
                   <tr className="border-t-2 border-slate-200 font-bold text-base">
                     <td className="pt-3" colSpan={2}>
-                      Total Estimasi Nota
+                      Subtotal
                     </td>
                     <td className="pt-3 text-right font-mono tabular-nums">
                       {formatRp(calc.totalAmount)}
+                    </td>
+                  </tr>
+                  <tr className="text-sm">
+                    <td className="pt-3" colSpan={2}>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold text-slate-900">Diskon nota</span>
+                        <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden text-xs">
+                          {(['rp', 'persen'] as const).map((m) => (
+                            <button
+                              key={m}
+                              type="button"
+                              onClick={() => { setDiskonMode(m); setDiskonNilai(''); }}
+                              className={`px-2.5 h-8 ${diskonMode === m ? 'bg-slate-900 text-white' : 'bg-white text-slate-700'}`}
+                            >
+                              {m === 'rp' ? 'Rp' : '%'}
+                            </button>
+                          ))}
+                        </div>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          max={diskonMode === 'persen' ? 100 : calc.totalAmount}
+                          value={diskonNilai}
+                          onChange={(e) => setDiskonNilai(e.target.value.replace(/[^\d]/g, ''))}
+                          placeholder="0"
+                          aria-label="Diskon nota"
+                          className="w-28 h-8 rounded-lg border border-slate-300 px-2 text-right font-mono tabular-nums text-sm"
+                        />
+                      </div>
+                    </td>
+                    <td className="pt-3 text-right font-mono tabular-nums">
+                      {nota.diskonRp > 0 ? `−${formatRp(nota.diskonRp)}` : formatRp(0)}
+                    </td>
+                  </tr>
+                  <tr className="text-sm">
+                    <td className="pt-3" colSpan={3}>
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input type="checkbox" checked={ppn} onChange={(e) => setPpn(e.target.checked)} className="w-4 h-4" />
+                        <span className="font-semibold text-slate-900">PPN</span>
+                        <span className="text-xs text-slate-500">Harga sudah termasuk PPN (dihitung Accurate)</span>
+                      </label>
+                    </td>
+                  </tr>
+                  <tr className="border-t border-slate-200 font-bold text-base">
+                    <td className="pt-3" colSpan={2}>
+                      Total Nota
+                    </td>
+                    <td className="pt-3 text-right font-mono tabular-nums">
+                      {formatRp(nota.totalBersih)}
                     </td>
                   </tr>
                 </tfoot>
@@ -1373,9 +1518,9 @@ export const ServiceCalculatorView: React.FC<Props> = ({
 
             <div className="border-t border-slate-200 pt-4 text-xs space-y-1.5">
               <div className="flex justify-between">
-                <span className="text-slate-500">Total Nota</span>
+                <span className="text-slate-500">Total Nota{nota.diskonRp > 0 ? ' (setelah diskon)' : ''}</span>
                 <span className="font-mono font-bold text-slate-900">
-                  {formatRp(calc.totalAmount)}
+                  {formatRp(nota.totalBersih)}
                 </span>
               </div>
               <div className="flex justify-between">
@@ -1385,7 +1530,7 @@ export const ServiceCalculatorView: React.FC<Props> = ({
               <div className="flex justify-between">
                 <span className="text-slate-500">Sisa Pelunasan</span>
                 <span className="font-mono font-bold text-slate-900">
-                  {formatRp(Math.max(0, calc.totalAmount - (Number(dpAmount) || 0)))}
+                  {formatRp(Math.max(0, nota.totalBersih - (Number(dpAmount) || 0)))}
                 </span>
               </div>
             </div>
